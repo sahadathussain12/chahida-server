@@ -85,3 +85,49 @@ export async function deleteProduct(id: string) {
   memProducts = memProducts.filter((x) => x.id !== id);
   return memProducts.length < before;
 }
+
+// ---- Users (auth) — seed/in-memory, MongoDB "users" when MONGODB_URI is set ----
+import { User, hashPassword } from "./auth";
+
+const memUsers: User[] = [];
+let seedDone = false;
+
+export const DEMO_ADMIN_EMAIL = process.env.SEED_ADMIN_EMAIL || "admin@chahida.local";
+const DEMO_ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD || "Admin1234";
+
+// Demo admin so Sahadat can log in and see the ADMIN role.
+// DEMO ONLY — change/remove before real launch (see README).
+export async function ensureSeedAdmin() {
+  if (seedDone) return;
+  seedDone = true;
+  const existing = await findUserByEmail(DEMO_ADMIN_EMAIL);
+  if (existing) return;
+  await createUser({
+    id: "user-admin-demo",
+    name: "Chahida Admin (Demo)",
+    email: DEMO_ADMIN_EMAIL,
+    passwordHash: hashPassword(DEMO_ADMIN_PASSWORD),
+    role: "ADMIN",
+    createdAt: new Date().toISOString(),
+  });
+}
+
+export async function findUserByEmail(email: string): Promise<User | null> {
+  const clean = email.trim().toLowerCase();
+  const db = await getDb();
+  if (db) return (await db.collection("users").findOne({ email: clean })) as User | null;
+  return memUsers.find((u) => u.email === clean) || null;
+}
+
+export async function findUserById(id: string): Promise<User | null> {
+  const db = await getDb();
+  if (db) return (await db.collection("users").findOne({ id })) as User | null;
+  return memUsers.find((u) => u.id === id) || null;
+}
+
+export async function createUser(user: User): Promise<User> {
+  const db = await getDb();
+  if (db) await db.collection("users").insertOne({ ...user });
+  else memUsers.push(user);
+  return user;
+}
