@@ -10,6 +10,7 @@ import auth from "./routes/auth";
 import coupons from "./routes/coupons";
 import zones from "./routes/zones";
 import tts from "./routes/tts";
+import seller from "./routes/seller";
 import { securityHeaders, requestLogger, notFound, errorHandler } from "./middleware/security";
 import { globalLimit, authLimit, agentLimit, ttsLimit } from "./middleware/rate-limit";
 
@@ -69,6 +70,7 @@ app.use("/api/auth", authLimit, auth);
 app.use("/api/coupons", coupons);
 app.use("/api/zones", zones);
 app.use("/api/tts", ttsLimit, tts);
+app.use("/api/seller", seller);
 
 app.use(notFound);
 app.use(errorHandler);

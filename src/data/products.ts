@@ -13,6 +13,8 @@ export type Product = {
   image: string;
   tags: string[];
   desc: string;
+  sellerId: string;
+  sellerName: string;
 };
 export const CATEGORIES = [
   { id: "electronics", name: "Electronics & Gadgets", bn: "ইলেকট্রনিক্স", emoji: "🎧" },
@@ -79,6 +81,8 @@ const p = (
   tags,
   desc,
   discountPrice,
+  sellerId: "chahida-official",
+  sellerName: "Chahida Official",
 });
 export const PRODUCTS: Product[] = [
   p(

@@ -41,22 +41,57 @@ export function claimIdempotency(key: string) {
 import { PRODUCTS, Product } from "../data/products";
 let memProducts: Product[] = [...PRODUCTS];
 
-export async function listProducts(category?: string) {
+export const OFFICIAL_SELLER_ID = "chahida-official";
+export const OFFICIAL_SELLER_NAME = "Chahida Official";
+
+/** Older Mongo rows may not have seller fields yet — treat them as official. */
+function normalizeProduct(row: any): Product {
+  const { _id, deleted, ...product } = row || {};
+  return {
+    ...product,
+    sellerId: product.sellerId || OFFICIAL_SELLER_ID,
+    sellerName: product.sellerName || OFFICIAL_SELLER_NAME,
+  } as Product;
+}
+
+async function allProducts(): Promise<Product[]> {
   const db = await getDb();
-  if (db) {
-    const rows = await db
-      .collection("products")
-      .find(category ? { category } : {})
-      .toArray();
-    if (rows.length) return rows;
+  if (!db) return memProducts.map(normalizeProduct);
+
+  // Merge database rows over the seed catalog. This keeps official seed
+  // products visible even after a seller creates the first Mongo product,
+  // while seller/admin edits and delete tombstones in Mongo win by id.
+  const rows = await db.collection("products").find({}).toArray();
+  const byId = new Map<string, Product>();
+  for (const seed of PRODUCTS) byId.set(seed.id, normalizeProduct(seed));
+  for (const row of rows) {
+    if ((row as any).deleted) byId.delete(String((row as any).id));
+    else {
+      const product = normalizeProduct(row);
+      byId.set(product.id, product);
+    }
   }
-  return category ? memProducts.filter((x) => x.category === category) : memProducts;
+  return [...byId.values()];
+}
+
+export async function listProducts(category?: string) {
+  const products = await allProducts();
+  return category ? products.filter((x) => x.category === category) : products;
+}
+
+export async function getProductById(id: string): Promise<Product | null> {
+  return (await allProducts()).find((x) => x.id === id) || null;
+}
+
+export async function listProductsBySeller(sellerId: string): Promise<Product[]> {
+  return (await allProducts()).filter((x) => x.sellerId === sellerId);
 }
 
 export async function createProduct(input: Partial<Product>) {
+  const id = input.id || `product-${Date.now()}`;
   const product = {
-    id: input.id || `product-${Date.now()}`,
-    slug: input.slug || input.id || `product-${Date.now()}`,
+    id,
+    slug: input.slug || id,
     title: input.title || "Untitled",
     bn: input.bn || "",
     category: input.category || "electronics",
@@ -69,6 +104,8 @@ export async function createProduct(input: Partial<Product>) {
     image: input.image || "",
     tags: input.tags || [],
     desc: input.desc || "",
+    sellerId: input.sellerId || OFFICIAL_SELLER_ID,
+    sellerName: input.sellerName || OFFICIAL_SELLER_NAME,
   } as Product;
   const db = await getDb();
   if (db) await db.collection("products").insertOne({ ...product });
@@ -77,28 +114,42 @@ export async function createProduct(input: Partial<Product>) {
 }
 
 export async function updateProduct(id: string, patch: Partial<Product>) {
+  const existing = await getProductById(id);
+  if (!existing) return null;
   const clean: Partial<Product> = { ...patch };
   delete (clean as any)._id;
+  // Ownership is decided by the server, never by a product form.
+  delete clean.sellerId;
+  delete clean.sellerName;
+  const updated = { ...existing, ...clean, id };
+
   const db = await getDb();
   if (db) {
-    await db.collection("products").updateOne({ id }, { $set: clean });
-    return db.collection("products").findOne({ id });
+    await db
+      .collection("products")
+      .updateOne({ id }, { $set: { ...updated, deleted: false } }, { upsert: true });
+    return updated;
   }
   const i = memProducts.findIndex((x) => x.id === id);
-  if (i === -1) return null;
-  memProducts[i] = { ...memProducts[i], ...clean, id };
-  return memProducts[i];
+  if (i === -1) memProducts.unshift(updated);
+  else memProducts[i] = updated;
+  return updated;
 }
 
 export async function deleteProduct(id: string) {
+  const existing = await getProductById(id);
+  if (!existing) return false;
   const db = await getDb();
   if (db) {
-    const r = await db.collection("products").deleteOne({ id });
-    return r.deletedCount > 0;
+    // Tombstone so a deleted official seed product does not reappear when
+    // the seed catalog is merged with Mongo rows.
+    await db
+      .collection("products")
+      .updateOne({ id }, { $set: { id, slug: existing.slug, deleted: true } }, { upsert: true });
+    return true;
   }
-  const before = memProducts.length;
   memProducts = memProducts.filter((x) => x.id !== id);
-  return memProducts.length < before;
+  return true;
 }
 
 // ---- Users (auth) — seed/in-memory, MongoDB "users" when MONGODB_URI is set ----

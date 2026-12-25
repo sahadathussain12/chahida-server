@@ -1,13 +1,20 @@
 import { Router } from "express";
 import { CATEGORIES, Product } from "../data/products";
-import { listProducts, createProduct, updateProduct, deleteProduct } from "../lib/store";
+import {
+  listProducts,
+  createProduct,
+  updateProduct,
+  deleteProduct,
+  getProductById,
+  OFFICIAL_SELLER_ID,
+  OFFICIAL_SELLER_NAME,
+} from "../lib/store";
 import { cacheGet, cacheSet, cacheClear } from "../lib/cache";
-import { requireAdmin } from "./auth";
+import { requireSellerOrAdmin } from "./auth";
 import { badRequest, cleanInt, cleanNumber, cleanString, cleanUrl } from "../middleware/validate";
 
 // Products — list is public + cached (5000 shoppers, one DB read per minute).
-// Create/edit/delete are ADMIN-only. (Seller editing own products: later
-// section, when products carry a sellerId.)
+// SELLER can create and edit/delete only own products; ADMIN can manage all.
 const router = Router();
 const CATEGORY_IDS = new Set(CATEGORIES.map((c) => c.id));
 
@@ -89,17 +96,38 @@ function validateProduct(body: any, partial: boolean): { data?: Partial<Product>
   return { data };
 }
 
-router.post("/", requireAdmin, async (req, res) => {
+router.post("/", requireSellerOrAdmin, async (req, res) => {
   const { data, error } = validateProduct(req.body || {}, false);
   if (error || !data) return badRequest(res, error || "Invalid product");
-  const product = await createProduct(data);
+
+  // The server stamps ownership. A seller cannot create a product in
+  // another seller's (or Chahida Official's) name by sending sellerId.
+  const seller =
+    req.userRole === "SELLER"
+      ? { sellerId: req.userId!, sellerName: req.userName || "Chahida Seller" }
+      : { sellerId: OFFICIAL_SELLER_ID, sellerName: OFFICIAL_SELLER_NAME };
+  const product = await createProduct({ ...data, ...seller });
   cacheClear();
   res.status(201).json({ product });
 });
 
-router.put("/:id", requireAdmin, async (req, res) => {
+async function canManageProduct(req: any, res: any, id: string) {
+  const product = await getProductById(id);
+  if (!product) {
+    res.status(404).json({ error: "Product not found" });
+    return null;
+  }
+  if (req.userRole === "SELLER" && product.sellerId !== req.userId) {
+    res.status(403).json({ error: "You can edit or delete only your own products" });
+    return null;
+  }
+  return product;
+}
+
+router.put("/:id", requireSellerOrAdmin, async (req, res) => {
   const id = cleanString(req.params.id, 1, 100);
   if (!id) return badRequest(res, "Invalid product id");
+  if (!(await canManageProduct(req, res, id))) return;
   const { data, error } = validateProduct(req.body || {}, true);
   if (error || !data) return badRequest(res, error || "Invalid product");
   const product = await updateProduct(id, data);
@@ -108,9 +136,10 @@ router.put("/:id", requireAdmin, async (req, res) => {
   res.json({ ok: true, product });
 });
 
-router.delete("/:id", requireAdmin, async (req, res) => {
+router.delete("/:id", requireSellerOrAdmin, async (req, res) => {
   const id = cleanString(req.params.id, 1, 100);
   if (!id) return badRequest(res, "Invalid product id");
+  if (!(await canManageProduct(req, res, id))) return;
   const ok = await deleteProduct(id);
   if (!ok) return res.status(404).json({ error: "Product not found" });
   cacheClear();

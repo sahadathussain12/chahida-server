@@ -11,6 +11,8 @@ declare global {
   namespace Express {
     interface Request {
       userId?: string;
+      userName?: string;
+      userEmail?: string;
       userRole?: Role;
     }
   }
@@ -23,14 +25,25 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   const payload = token ? verifyToken(token) : null;
   if (!payload) return res.status(401).json({ error: "Login required" });
   req.userId = payload.sub;
+  req.userName = payload.name;
+  req.userEmail = payload.email;
   req.userRole = payload.role;
   next();
 }
 
-// Admin-only guard for coupon/zone/product management routes.
+// Admin-only guard for coupon/zone/order management routes.
 export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   requireAuth(req, res, () => {
     if (req.userRole !== "ADMIN") return res.status(403).json({ error: "Admin only" });
+    next();
+  });
+}
+
+// Seller dashboard guard. ADMIN can also open it and manage every product.
+export function requireSellerOrAdmin(req: Request, res: Response, next: NextFunction) {
+  requireAuth(req, res, () => {
+    if (req.userRole !== "SELLER" && req.userRole !== "ADMIN")
+      return res.status(403).json({ error: "Seller or admin only" });
     next();
   });
 }

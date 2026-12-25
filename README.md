@@ -11,8 +11,12 @@ npm run dev            # http://localhost:5000
 ```
 
 ## Routes
-- `GET /api/products` · `POST /api/products`
+- `GET /api/products` · `POST /api/products` (SELLER own / ADMIN official)
 - `PUT /api/products/:id` (edit) · `DELETE /api/products/:id`
+  (SELLER only own products, ADMIN all; seed products belong to
+  `chahida-official`)
+- `GET /api/seller/products` · `GET /api/seller/stats`
+  (SELLER own data, ADMIN marketplace-wide)
 - `GET/POST /api/orders`
 - `POST /api/webhooks/payment` (idempotent payment confirmation)
 - `POST /api/agent` (Chahida Sahay chat assistant) — body `{ message, history?, orders? }`;
@@ -59,7 +63,8 @@ npm run dev            # http://localhost:5000
 - Input validation on auth/products/orders/coupons/zones (types, lengths,
   no negative prices, BD phone format). Orders always start
   `PENDING`/`UNPAID` — clients cannot mark their own order paid.
-- Admin-only: product create/edit/delete, order list + status change
+- Seller/admin: product create/edit/delete with ownership checks.
+- Admin-only: order list + status change
   (`PATCH /api/orders/:orderNumber/status`), coupon/zone add/delete.
 - `GET /health` for uptime checks. Product list is cached in memory 60s
   (`Cache-Control` + `X-Cache` headers), cleared on any product change —
