@@ -9,8 +9,9 @@ import notifications from "./routes/notifications";
 import auth from "./routes/auth";
 import coupons from "./routes/coupons";
 import zones from "./routes/zones";
+import tts from "./routes/tts";
 import { securityHeaders, requestLogger, notFound, errorHandler } from "./middleware/security";
-import { globalLimit, authLimit, agentLimit } from "./middleware/rate-limit";
+import { globalLimit, authLimit, agentLimit, ttsLimit } from "./middleware/rate-limit";
 
 // Chahida Server — Express + TypeScript API for chahida-client.
 const app = express();
@@ -67,6 +68,7 @@ app.use("/api/notifications", notifications);
 app.use("/api/auth", authLimit, auth);
 app.use("/api/coupons", coupons);
 app.use("/api/zones", zones);
+app.use("/api/tts", ttsLimit, tts);
 
 app.use(notFound);
 app.use(errorHandler);

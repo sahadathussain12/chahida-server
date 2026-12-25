@@ -71,3 +71,10 @@ export const agentLimit = rateLimit({
   windowMs: 60_000,
   max: num(process.env.RATE_LIMIT_AGENT_PER_MIN, 30),
 });
+
+/** TTS voice: synthesis is heavier, keep it modest (cache helps repeats). */
+export const ttsLimit = rateLimit({
+  name: "tts",
+  windowMs: 60_000,
+  max: num(process.env.RATE_LIMIT_TTS_PER_MIN, 60),
+});
