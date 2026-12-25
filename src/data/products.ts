@@ -10,6 +10,7 @@ export type Product = {
   warrantyMonths: number;
   rating: number;
   emoji: string;
+  image: string;
   tags: string[];
   desc: string;
 };
@@ -23,6 +24,33 @@ export const CATEGORIES = [
   { id: "baby", name: "Baby & Parents Care", bn: "বেবি কেয়ার", emoji: "👶" },
   { id: "local", name: "Local & Seasonal", bn: "স্থানীয় ও সিজনাল", emoji: "🍯" },
 ];
+// Verified Unsplash product photos (HTTP 200 checked 2026-12-26).
+const IMAGES: Record<string, string> = {
+  "earbuds-pro": "https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=800&q=80&auto=format&fit=crop",
+  "powerbank-20000": "https://images.unsplash.com/photo-1609091839311-d5365f9ff1c5?w=800&q=80&auto=format&fit=crop",
+  "smartwatch-fit": "https://images.unsplash.com/photo-1546868871-7041f2a55e12?w=800&q=80&auto=format&fit=crop",
+  "rice-cooker": "https://images.unsplash.com/photo-1544233726-9f1d2b27be8b?w=800&q=80&auto=format&fit=crop",
+  "electric-kettle": "https://images.unsplash.com/photo-1544787219-7f47ccb76574?w=800&q=80&auto=format&fit=crop",
+  "mini-fan": "https://images.unsplash.com/photo-1565151443833-29bf2ba5dd8d?w=800&q=80&auto=format&fit=crop",
+  "rice-5kg": "https://images.unsplash.com/photo-1586201375761-83865001e31c?w=800&q=80&auto=format&fit=crop",
+  "mustard-oil": "https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=800&q=80&auto=format&fit=crop",
+  "detergent-2kg": "https://images.unsplash.com/photo-1610557892470-55d9e80c0bce?w=800&q=80&auto=format&fit=crop",
+  "umbrella-auto": "https://images.unsplash.com/photo-1501999635878-71cb5379c2d8?w=800&q=80&auto=format&fit=crop",
+  "cotton-shirt": "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=800&q=80&auto=format&fit=crop",
+  "wallet-leather": "https://images.unsplash.com/photo-1627123424574-724758594e93?w=800&q=80&auto=format&fit=crop",
+  "sunscreen-spf50": "https://images.unsplash.com/photo-1556228720-195a672e8a03?w=800&q=80&auto=format&fit=crop",
+  "bp-monitor": "https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?w=800&q=80&auto=format&fit=crop",
+  "thermometer": "https://images.unsplash.com/photo-1584036561566-baf8f5f1b144?w=800&q=80&auto=format&fit=crop",
+  "notebook-pack": "https://images.unsplash.com/photo-1531346878377-a5be20888e57?w=800&q=80&auto=format&fit=crop",
+  "desk-lamp": "https://images.unsplash.com/photo-1507473885765-e6ed057f782c?w=800&q=80&auto=format&fit=crop",
+  "calculator": "https://images.unsplash.com/photo-1554224155-6726b3ff858f?w=800&q=80&auto=format&fit=crop",
+  "diaper-pack": "https://images.unsplash.com/photo-1519689680058-324335c77eba?w=800&q=80&auto=format&fit=crop",
+  "baby-lotion": "https://images.unsplash.com/photo-1604467794349-0b74285de7e7?w=800&q=80&auto=format&fit=crop",
+  "feeding-bottle": "https://images.unsplash.com/photo-1491013516836-7db643ee125a?w=800&q=80&auto=format&fit=crop",
+  "sylhet-tea": "https://images.unsplash.com/photo-1564890369478-c89ca6d9cde9?w=800&q=80&auto=format&fit=crop",
+  "pure-honey": "https://images.unsplash.com/photo-1558642452-9d2a7deb7f62?w=800&q=80&auto=format&fit=crop",
+  "monsoon-combo": "https://images.unsplash.com/photo-1428592953211-077101b2021b?w=800&q=80&auto=format&fit=crop",
+};
 const p = (
   id: string,
   title: string,
@@ -47,6 +75,7 @@ const p = (
   warrantyMonths,
   rating,
   emoji,
+  image: IMAGES[id] ?? "",
   tags,
   desc,
   discountPrice,

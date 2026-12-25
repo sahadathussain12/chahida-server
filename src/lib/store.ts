@@ -52,6 +52,7 @@ export async function createProduct(input: Partial<Product>) {
     warrantyMonths: Number(input.warrantyMonths) || 0,
     rating: Number(input.rating) || 0,
     emoji: input.emoji || "🛍️",
+    image: input.image || "",
     tags: input.tags || [],
     desc: input.desc || "",
   } as Product;
