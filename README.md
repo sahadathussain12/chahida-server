@@ -3,12 +3,29 @@
 Express + TypeScript API. Native MongoDB driver (no Mongoose).
 Runs on seed/in-memory data when `MONGODB_URI` is empty.
 
-## Run
+## Run (প্রথমবার)
 ```bash
 npm install
-cp .env.example .env   # fill yourself, never commit real values
+cp .env.example .env   # নিজে fill করো, আসল value কখনো commit/chat-এ নয়
 npm run dev            # http://localhost:5000
 ```
+`nodemon index.ts` দিয়ে হবে না — এটা TypeScript, `npm run dev`
+(tsx watch) ব্যবহার করো। ঠিক আছে কিনা দেখতে: http://localhost:5000/health
+— `"database": "mongodb"` মানে Atlas connect হয়েছে,
+`"in-memory (preview)"` মানে `MONGODB_URI` খালি/ভুল।
+Frontend আলাদা repo: **chahida-client** (port 3100)।
+
+## Update নেওয়া (git pull)
+Local file change থাকলে `git pull` abort হতে পারে
+("Please commit your changes or stash them")। তখন:
+```bash
+git stash
+git pull
+npm install
+npm run dev
+```
+তোমার `.env` মুছবে না — `.gitignore`-এ আছে, GitHub-এ যায় না।
+`.env.example`-এ শুধু variable-এর **নাম** থাকে, কোনো secret value নেই।
 
 ## Routes
 - `GET /api/products` · `POST /api/products` (SELLER own / ADMIN official)
@@ -38,7 +55,9 @@ npm run dev            # http://localhost:5000
 - Seeded automatically for preview. **Change or remove before real launch**
   (override with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` in `.env`).
 - Nobody can self-register as ADMIN; register role is CUSTOMER or SELLER only.
-- Google OAuth is not wired yet — needs `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`.
+- Google login code-ready (`POST /api/auth/google`) — চালু করতে server `.env`-এ
+  `GOOGLE_CLIENT_ID` আর client `.env.local`-এ `NEXT_PUBLIC_GOOGLE_CLIENT_ID`
+  বসাতে হবে (Google Cloud OAuth Web client, origin `http://localhost:3100`)।
 
 ## Demo coupons + delivery zones (demo only)
 - Coupons: `WELCOME10` = 10% off, min order ৳500 · `FREEDEL` = free delivery, min order ৳1,000
