@@ -15,7 +15,12 @@ npm run dev            # http://localhost:5000
 - `PUT /api/products/:id` (edit) · `DELETE /api/products/:id`
 - `GET/POST /api/orders`
 - `POST /api/webhooks/payment` (idempotent payment confirmation)
-- `POST /api/agent` (Chahida Sahay assistant)
+- `POST /api/agent` (Chahida Sahay chat assistant) — body `{ message, history?, orders? }`;
+  talks conversationally in Bangla / Banglish / English and remembers the
+  conversation. Set `AI_API_KEY` (+ optional `AI_BASE_URL`, `AI_MODEL`) for a
+  real LLM (any OpenAI-compatible endpoint, e.g. Groq/OpenRouter); without a
+  key the built-in rule-based brain answers. Order/warranty/payment answers
+  always come from exact data, never the LLM.
 - `GET /api/notifications`
 - `POST /api/auth/register` · `POST /api/auth/login` · `GET /api/auth/me`
 - `GET /api/coupons` · `POST /api/coupons/validate` `{code, subtotal}`
