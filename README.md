@@ -18,6 +18,9 @@ npm run dev            # http://localhost:5000
 - `POST /api/agent` (Chahida Sahay assistant)
 - `GET /api/notifications`
 - `POST /api/auth/register` · `POST /api/auth/login` · `GET /api/auth/me`
+- `GET /api/coupons` · `POST /api/coupons/validate` `{code, subtotal}`
+  · `POST /api/coupons` (admin) · `DELETE /api/coupons/:code` (admin)
+- `GET /api/zones` · `POST /api/zones` (admin) · `DELETE /api/zones/:id` (admin)
   (email/password, scrypt hashing, JWT signed with `JWT_SECRET`,
   roles `CUSTOMER` / `SELLER` / `ADMIN`)
 
@@ -27,6 +30,12 @@ npm run dev            # http://localhost:5000
   (override with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` in `.env`).
 - Nobody can self-register as ADMIN; register role is CUSTOMER or SELLER only.
 - Google OAuth is not wired yet — needs `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`.
+
+## Demo coupons + delivery zones (demo only)
+- Coupons: `WELCOME10` = 10% off, min order ৳500 · `FREEDEL` = free delivery, min order ৳1,000
+- Zones: Dhaka ৳60 (free ≥ ৳2,000) · Chattogram ৳100 (free ≥ ৳3,000)
+  · Sylhet/Moulvibazar ৳80 (free ≥ ৳2,500) · Other districts ৳120 (free ≥ ৳3,000)
+- Admin add/delete needs an ADMIN login token (`Authorization: Bearer <token>`).
 
 ## Folders
 - `src/routes/` — one file per resource

@@ -26,6 +26,14 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+// Admin-only guard for coupon/zone/product management routes.
+export function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  requireAuth(req, res, () => {
+    if (req.userRole !== "ADMIN") return res.status(403).json({ error: "Admin only" });
+    next();
+  });
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // POST /api/auth/register  { name, email, password, phone?, role?: CUSTOMER|SELLER }

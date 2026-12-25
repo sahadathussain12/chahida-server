@@ -383,6 +383,8 @@ export type Order = {
   items: { id: string; title: string; qty: number; price: number; warrantyMonths: number }[];
   totalAmount: number;
   shippingFee: number;
+  couponCode?: string;
+  discountAmount?: number;
   zone: string;
   deliveryAddress: string;
   paymentMethod: string;
@@ -392,8 +394,4 @@ export type Order = {
   idempotencyKey: string;
   createdAt: string;
 };
-export const ZONES = [
-  { id: "inside", name: "Inside Dhaka / শহরের ভিতরে", fee: 60 },
-  { id: "outside", name: "Outside Dhaka / শহরের বাইরে", fee: 120 },
-  { id: "moulvibazar", name: "Moulvibazar / মৌলভীবাজার", fee: 50 },
-];
+// Delivery zones now live in src/data/commerce.ts (SEED_ZONES).

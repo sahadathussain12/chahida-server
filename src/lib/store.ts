@@ -131,3 +131,94 @@ export async function createUser(user: User): Promise<User> {
   else memUsers.push(user);
   return user;
 }
+
+// ---- Coupons + delivery zones (seed/in-memory, MongoDB when MONGODB_URI is set) ----
+import { Coupon, DeliveryZone, SEED_COUPONS, SEED_ZONES } from "../data/commerce";
+let memCoupons: Coupon[] = [...SEED_COUPONS];
+let memZones: DeliveryZone[] = [...SEED_ZONES];
+
+export async function listCoupons(): Promise<Coupon[]> {
+  const db = await getDb();
+  if (db) {
+    const rows = await db.collection("coupons").find({}).toArray();
+    if (rows.length) return rows as unknown as Coupon[];
+  }
+  return memCoupons;
+}
+
+export async function findCoupon(code: string): Promise<Coupon | null> {
+  const clean = code.trim().toUpperCase();
+  return (await listCoupons()).find((c) => c.code === clean) || null;
+}
+
+export async function createCoupon(input: Partial<Coupon>): Promise<Coupon> {
+  const coupon: Coupon = {
+    code: String(input.code || "").trim().toUpperCase(),
+    type: input.type === "FLAT" || input.type === "FREE_DELIVERY" ? input.type : "PERCENT",
+    value: Number(input.value) || 0,
+    minOrder: Number(input.minOrder) || 0,
+    expiresAt: input.expiresAt || undefined,
+    active: input.active !== false,
+    description: input.description || undefined,
+  };
+  const db = await getDb();
+  if (db)
+    await db.collection("coupons").updateOne({ code: coupon.code }, { $set: coupon }, { upsert: true });
+  else {
+    memCoupons = memCoupons.filter((c) => c.code !== coupon.code);
+    memCoupons.unshift(coupon);
+  }
+  return coupon;
+}
+
+export async function deleteCoupon(code: string) {
+  const clean = code.trim().toUpperCase();
+  const db = await getDb();
+  if (db) {
+    const r = await db.collection("coupons").deleteOne({ code: clean });
+    return r.deletedCount > 0;
+  }
+  const before = memCoupons.length;
+  memCoupons = memCoupons.filter((c) => c.code !== clean);
+  return memCoupons.length < before;
+}
+
+export async function listZones(): Promise<DeliveryZone[]> {
+  const db = await getDb();
+  if (db) {
+    const rows = await db.collection("zones").find({}).toArray();
+    if (rows.length) return rows as unknown as DeliveryZone[];
+  }
+  return memZones;
+}
+
+export async function createZone(input: Partial<DeliveryZone>): Promise<DeliveryZone> {
+  const zone: DeliveryZone = {
+    id: input.id || `zone-${Date.now()}`,
+    name: String(input.name || "Untitled zone"),
+    charge: Number(input.charge) || 0,
+    freeAbove:
+      input.freeAbove === null || input.freeAbove === undefined || Number(input.freeAbove) <= 0
+        ? null
+        : Number(input.freeAbove),
+  };
+  const db = await getDb();
+  if (db)
+    await db.collection("zones").updateOne({ id: zone.id }, { $set: zone }, { upsert: true });
+  else {
+    memZones = memZones.filter((z) => z.id !== zone.id);
+    memZones.push(zone);
+  }
+  return zone;
+}
+
+export async function deleteZone(id: string) {
+  const db = await getDb();
+  if (db) {
+    const r = await db.collection("zones").deleteOne({ id });
+    return r.deletedCount > 0;
+  }
+  const before = memZones.length;
+  memZones = memZones.filter((z) => z.id !== id);
+  return memZones.length < before;
+}
