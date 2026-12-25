@@ -106,8 +106,8 @@ async function llmReply(message: string, history: ChatTurn[], orders: Order[]): 
 
 router.post("/", async (req, res) => {
   const { message, orders, history } = req.body || {};
-  if (!message || typeof message !== "string")
-    return res.status(400).json({ error: "message required" });
+  if (!message || typeof message !== "string" || message.trim().length === 0 || message.length > 1000)
+    return res.status(400).json({ error: "message required (max 1000 characters)" });
 
   const safeOrders: Order[] = Array.isArray(orders) ? orders : [];
   const safeHistory: ChatTurn[] = Array.isArray(history)

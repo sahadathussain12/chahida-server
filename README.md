@@ -46,3 +46,24 @@ npm run dev            # http://localhost:5000
 - `src/routes/` — one file per resource
 - `src/lib/` — mongodb singleton, store, automation dispatcher, agent
 - `src/data/` — seed catalog + types
+
+## Security + scale basics
+- Security headers on every response, `X-Request-Id` + one log line per
+  request (no bodies/tokens logged), errors never leak stack traces.
+- Rate limits per IP: global 600/min, auth 30/15min, agent 30/min
+  (tunable via `RATE_LIMIT_*` in `.env`). In-memory counters — move to
+  Redis when running multiple server instances.
+- Strict CORS: only origins in `CLIENT_URL` (comma separated). JSON body
+  limit 100kb. Set `TRUST_PROXY=true` only behind a trusted proxy
+  (Vercel/Railway/nginx) so rate limiting sees the real user IP.
+- Input validation on auth/products/orders/coupons/zones (types, lengths,
+  no negative prices, BD phone format). Orders always start
+  `PENDING`/`UNPAID` — clients cannot mark their own order paid.
+- Admin-only: product create/edit/delete, order list + status change
+  (`PATCH /api/orders/:orderNumber/status`), coupon/zone add/delete.
+- `GET /health` for uptime checks. Product list is cached in memory 60s
+  (`Cache-Control` + `X-Cache` headers), cleared on any product change —
+  5000 shoppers opening the shop together cause ~1 DB read per minute.
+- MongoDB indexes auto-created on connect: `users.email` unique,
+  `products.slug` unique + `category`, `orders.orderNumber` unique,
+  `orders.idempotencyKey` unique (sparse), `coupons.code` unique.

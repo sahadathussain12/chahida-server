@@ -17,6 +17,20 @@ export async function listOrdersServer() {
   if (db) return db.collection("orders").find({}).sort({ createdAt: -1 }).limit(100).toArray();
   return mem;
 }
+export async function updateOrderStatusServer(
+  orderNumber: string,
+  patch: { orderStatus?: string; paymentStatus?: string },
+) {
+  const db = await getDb();
+  if (db) {
+    const r = await db.collection("orders").updateOne({ orderNumber }, { $set: patch });
+    return r.matchedCount > 0 ? db.collection("orders").findOne({ orderNumber }) : null;
+  }
+  const order = mem.find((o) => o.orderNumber === orderNumber);
+  if (!order) return null;
+  Object.assign(order, patch);
+  return order;
+}
 export function claimIdempotency(key: string) {
   if (processedKeys.has(key)) return false;
   processedKeys.add(key);
