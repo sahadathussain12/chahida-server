@@ -310,7 +310,7 @@ export async function deleteZone(id: string) {
 
 // ---- Notifications (in-app; MongoDB "notifications" when set) ----
 export interface AppNotification { id:string; title:string; body:string; channel:string; isRead:boolean; createdAt:string }
-let memNotifications: AppNotification[]=[{id:"welcome",title:"চাহিদায় স্বাগতম 🎉",body:"প্রতিদিনের চাহিদা, এক ঠিকানায়।",channel:"IN_APP",isRead:false,createdAt:new Date().toISOString()}];
+let memNotifications: AppNotification[]=[{id:"welcome",title:"Welcome to Chahida 🎉",body:"Your everyday needs, at one address.",channel:"IN_APP",isRead:false,createdAt:new Date().toISOString()}];
 export async function listNotifications():Promise<AppNotification[]>{
   const db=await getDb();
   if(db){const rows=await db.collection("notifications").find({}).sort({createdAt:-1}).limit(50).toArray(); if(rows.length) return rows.map(({_id,...x}:any)=>x); }

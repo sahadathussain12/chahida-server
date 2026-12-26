@@ -28,7 +28,7 @@ export const SEED_COUPONS: Coupon[] = [
     value: 10,
     minOrder: 500,
     active: true,
-    description: "নতুন customer-এর জন্য 10% ছাড় (সর্বনিম্ন অর্ডার ৳500)",
+    description: "10% off for new customers (minimum order ৳500)",
   },
   {
     code: "FREEDEL",
@@ -36,15 +36,15 @@ export const SEED_COUPONS: Coupon[] = [
     value: 0,
     minOrder: 1000,
     active: true,
-    description: "Free delivery (সর্বনিম্ন অর্ডার ৳1,000)",
+    description: "Free delivery (minimum order ৳1,000)",
   },
 ];
 
 export const SEED_ZONES: DeliveryZone[] = [
-  { id: "dhaka", name: "Dhaka / ঢাকা", charge: 60, freeAbove: 2000 },
-  { id: "chattogram", name: "Chattogram / চট্টগ্রাম", charge: 100, freeAbove: 3000 },
-  { id: "sylhet-moulvibazar", name: "Sylhet / Moulvibazar — সিলেট / মৌলভীবাজার", charge: 80, freeAbove: 2500 },
-  { id: "other", name: "Other districts / অন্যান্য জেলা", charge: 120, freeAbove: 3000 },
+  { id: "dhaka", name: "Dhaka", charge: 60, freeAbove: 2000 },
+  { id: "chattogram", name: "Chattogram", charge: 100, freeAbove: 3000 },
+  { id: "sylhet-moulvibazar", name: "Sylhet / Moulvibazar", charge: 80, freeAbove: 2500 },
+  { id: "other", name: "Other districts", charge: 120, freeAbove: 3000 },
 ];
 
 // Pure validation — shared logic for POST /api/coupons/validate.

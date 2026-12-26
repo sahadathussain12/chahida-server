@@ -207,7 +207,7 @@ router.post("/google", async (req, res) => {
   if (!clientId)
     return res.status(503).json({
       error:
-        "Google login এখনো setup হয়নি / Google login is not configured yet. Set GOOGLE_CLIENT_ID on the server and NEXT_PUBLIC_GOOGLE_CLIENT_ID on the client.",
+        "Google login is not configured yet. Set GOOGLE_CLIENT_ID on the server and NEXT_PUBLIC_GOOGLE_CLIENT_ID on the client.",
     });
   const config = { clientId };
 

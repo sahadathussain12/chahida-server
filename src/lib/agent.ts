@@ -166,7 +166,7 @@ function recommend(list: Product[], lang: Lang, intro: string, intent = "recomme
     chips: [
       t(lang, "আরও দেখাও", "Aro dekhao", "Show more"),
       t(lang, "প্রথমটা কার্টে দাও", "Prothom ta cart e dao", "Add the first to cart"),
-      t(lang, "ডেলিভারি চার্জ কত?", "Delivery charge koto?", "Delivery charge?"),
+      t(lang, "Delivery charge?", "Delivery charge koto?", "Delivery charge?"),
     ],
     intent,
   };
@@ -193,7 +193,7 @@ export function agentReply(
         "ওয়ালাইকুম আসসালাম! 😊 আমি চাহিদা সহায়। আজ কী খুঁজছেন — নিজের জন্য কিছু, নাকি কাউকে উপহার দেবেন?",
         "Walaikum assalam! 😊 Ami Chahida Sahay. Aaj ki khujchen — nijer jonno kichu, naki kauke gift diben?",
         "Hello! 😊 I'm Chahida Sahay. What are you looking for today — something for yourself, or a gift?"),
-      chips: [t(lang, "উপহার চাই", "Gift chai", "I need a gift"), t(lang, "আমার অর্ডার কোথায়?", "Amar order kothay?", "Where is my order?"), t(lang, "কী কী আছে দেখাও", "Ki ki ache dekhao", "Show me products")],
+      chips: [t(lang, "উপহার চাই", "Gift chai", "I need a gift"), t(lang, "Where is my order?", "Amar order kothay?", "Where is my order?"), t(lang, "কী কী আছে দেখাও", "Ki ki ache dekhao", "Show me products")],
       intent: "greeting",
     };
   if (has(q, "kemon acho", "kemon achen", "কেমন আছ", "how are you", "ki khobor", "কী খবর"))
@@ -523,9 +523,9 @@ function giftPool(person: ReturnType<typeof giftPerson>): Product[] {
 
 export const QUICK_CHIPS = [
   "Assalamu alaikum",
-  "২৫০০ টাকায় উপহার চাই",
+  "Gift under 2500 taka",
   "Amar order kothay?",
-  "বৃষ্টির জন্য কী আছে?",
+  "What do you have for rain?",
   "Delivery charge koto?",
   "ওয়ারেন্টি চেক করব",
 ];

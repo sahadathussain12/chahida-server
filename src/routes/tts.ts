@@ -24,7 +24,7 @@ const CACHE_MAX = 100;
 function cleanText(raw: string): string {
   return raw
     .replace(/[•🤖😊🎁🎉👋🎙️🔊★]/gu, "")
-    .replace(/৳/g, "টাকা ")
+    .replace(/৳/g, "taka ")
     .replace(/\n+/g, ". ")
     .replace(/\s+/g, " ")
     .trim()

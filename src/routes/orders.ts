@@ -100,7 +100,7 @@ router.post("/", async (req, res) => {
     createdAt: new Date().toISOString(),
   };
   await saveOrderServer(order);
-  createNotification("নতুন অর্ডার 🛒", `${order.orderNumber} — ৳${order.totalAmount}`).catch(() => {});
+  createNotification("New order 🛒", `${order.orderNumber} — ৳${order.totalAmount}`).catch(() => {});
   // Fire-and-forget CRM/automation sync (n8n, Zapier, Airtable).
   dispatchAutomation("order.created", {
     OrderNumber: order.orderNumber,
