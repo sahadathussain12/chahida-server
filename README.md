@@ -55,14 +55,15 @@ npm run dev
 - Seeded automatically for preview. **Change or remove before real launch**
   (override with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` in `.env`).
 - Nobody can self-register as ADMIN; register role is CUSTOMER or SELLER only.
-- Google login (OAuth redirect): `GET /api/auth/google` →
-  `GET /api/auth/google/callback` (আর GIS-এর জন্য `POST /api/auth/google`)।
-  চালু করতে নিজে বসাতে হবে (chat-এ নয়): server `.env`-এ `GOOGLE_CLIENT_ID`
-  + `GOOGLE_CLIENT_SECRET` (+ দরকার হলে `GOOGLE_REDIRECT_URI`), client
-  `.env.local`-এ `NEXT_PUBLIC_GOOGLE_CLIENT_ID`। Google Cloud OAuth Web
-  client-এ Authorized JavaScript origin `http://localhost:3100` আর Authorized
-  redirect URI `http://localhost:5000/api/auth/google/callback` (deploy হলে
-  আসল domain দিয়ে একই path)। নতুন Google user = `CUSTOMER` role।
+- Google login (GIS button): client Google-এর button দেখায়, ID token
+  `POST /api/auth/google`-এ আসে, server audience (`GOOGLE_CLIENT_ID`)
+  verify করে। চালু করতে নিজে বসাতে হবে (chat-এ নয়): server `.env`-এ
+  `GOOGLE_CLIENT_ID`, client `.env.local`-এ একই ID
+  `NEXT_PUBLIC_GOOGLE_CLIENT_ID` — **client secret লাগবে না**। Google Cloud
+  OAuth Web client-এ Authorized JavaScript origin `http://localhost:3100`
+  (+ deploy হলে client domain)। নতুন Google user = `CUSTOMER` role।
+  (Redirect flow `GET /api/auth/google` → `/callback`-ও আছে; শুধু সেটার
+  জন্য `GOOGLE_CLIENT_SECRET` + redirect URI লাগে।)
 
 ## Demo coupons + delivery zones (demo only)
 - Coupons: `WELCOME10` = 10% off, min order ৳500 · `FREEDEL` = free delivery, min order ৳1,000
@@ -96,3 +97,34 @@ npm run dev
 - MongoDB indexes auto-created on connect: `users.email` unique,
   `products.slug` unique + `category`, `orders.orderNumber` unique,
   `orders.idempotencyKey` unique (sparse), `coupons.code` unique.
+
+## Automation (n8n / Zapier / Airtable)
+Order তৈরি (`order.created`) আর payment confirm (`payment.confirmed`) হলে
+`src/lib/automation.ts` signed webhook পাঠায় (`x-webhook-secret` = HMAC)।
+Env: `N8N_WEBHOOK_URL`, `ZAPIER_WEBHOOK_URL`, `WEBHOOK_SECRET`,
+`AIRTABLE_API_KEY`, `AIRTABLE_BASE_ID` — খালি থাকলে SKIPPED, site চলবে।
+- n8n/Zapier payload: `{ event, data, at }`; data-তে OrderNumber,
+  CustomerName/Phone/**CustomerEmail**, TotalAmount, PaymentMethod/Status,
+  OrderStatus, Items (প্রতিটার qty/price/**stock**/lowStock), LowStockItems,
+  ItemCount — customer email আর low-stock alert-এর জন্য।
+- Airtable: `Chahida_Orders` table-এ শুধু table-এর ৮টা field যায়
+  (OrderNumber, CustomerName, CustomerPhone, TotalAmount, PaymentMethod,
+  PaymentStatus, OrderStatus, TransactionID) — অজানা field পাঠালে Airtable
+  পুরো record reject করে, তাই email/stock Airtable-এ যায় না।
+
+## Deploy (Vercel) + analytics/notifications
+Deploy order: আগে এই server, তারপর client, শেষে `CLIENT_URL` update।
+1. Vercel-এ এই repo import — serverless entry `api/index.ts`
+   (`export default app`) + `vercel.json` (সব route rewrite, maxDuration 60)
+   ready; local-এ `npm run dev` আগের মতোই `app.listen` করে।
+   Render/Railway হলেও চলবে: build `npm run build`, start `npm start`।
+2. Env (নাম `.env.example`-এ, value নিজে Vercel-এর box-এ, chat-এ নয়):
+   `MONGODB_URI`, `MONGODB_DB`, `JWT_SECRET` (লম্বা random), `CLIENT_URL`
+   (client domain, একাধিক হলে comma), `TRUST_PROXY=true`,
+   `GOOGLE_CLIENT_ID`, payment/automation/AI key গুলো যেগুলো ব্যবহার করবে।
+   Demo admin বদলাও: `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`।
+3. Deploy-এর পর `https://<server>/health` দেখো (`"database":"mongodb"`)।
+4. Client deploy করে তার domain `CLIENT_URL`-এ বসিয়ে server redeploy।
+- `GET /api/analytics` (ADMIN) — real order/revenue/product/user হিসাব।
+- Notifications real: order হলে notification তৈরি, `PATCH /api/notifications/:id/read`।
+- Test: `npm test` (build + smoke)।

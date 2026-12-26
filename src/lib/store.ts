@@ -12,6 +12,11 @@ export async function saveOrderServer(order: Order) {
   else if (!mem.find((o) => o.orderNumber === order.orderNumber)) mem.unshift(order);
   return order;
 }
+export async function getOrderServer(orderNumber: string) {
+  const db = await getDb();
+  if (db) return db.collection("orders").findOne({ orderNumber });
+  return mem.find((o) => o.orderNumber === orderNumber) || null;
+}
 export async function listOrdersServer() {
   const db = await getDb();
   if (db) return db.collection("orders").find({}).sort({ createdAt: -1 }).limit(100).toArray();

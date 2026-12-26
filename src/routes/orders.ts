@@ -106,6 +106,7 @@ router.post("/", async (req, res) => {
     OrderNumber: order.orderNumber,
     CustomerName: order.customerName,
     CustomerPhone: order.customerPhone,
+    CustomerEmail: order.customerEmail,
     TotalAmount: order.totalAmount,
     PaymentMethod: order.paymentMethod,
     PaymentStatus: order.paymentStatus,

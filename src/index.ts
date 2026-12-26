@@ -13,6 +13,7 @@ import tts from "./routes/tts";
 import seller from "./routes/seller";
 import analytics from "./routes/analytics";
 import reviews from "./routes/reviews";
+import payments from "./routes/payments";
 import { securityHeaders, requestLogger, notFound, errorHandler } from "./middleware/security";
 import { globalLimit, authLimit, agentLimit, ttsLimit } from "./middleware/rate-limit";
 
@@ -47,6 +48,8 @@ app.use(
   }),
 );
 
+// Stripe webhook signature needs the exact raw body — parse it before JSON.
+app.use("/api/webhooks/stripe", express.raw({ type: "application/json", limit: "100kb" }));
 // Small JSON body limit — orders/chat messages are tiny; big bodies are abuse.
 app.use(express.json({ limit: "100kb" }));
 app.use(globalLimit);
@@ -75,6 +78,7 @@ app.use("/api/tts", ttsLimit, tts);
 app.use("/api/seller", seller);
 app.use("/api/analytics", analytics);
 app.use("/api/reviews", reviews);
+app.use("/api/payments", payments);
 
 app.use(notFound);
 app.use(errorHandler);

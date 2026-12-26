@@ -108,13 +108,15 @@ interface GoogleTokenInfo {
 }
 
 // Google login (env-ready). Sahadat sets these himself, never in chat:
-//   server .env : GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
-//                 GOOGLE_REDIRECT_URI (optional, default below), CLIENT_URL
+//   server .env : GOOGLE_CLIENT_ID (+ CLIENT_URL)
 //   client env  : NEXT_PUBLIC_GOOGLE_CLIENT_ID (same client ID value)
+// The web client uses Google Identity Services: POST /api/auth/google with
+// the ID token, verified below by audience — NO client secret needed.
 // Google Cloud Console (OAuth 2.0 Web client) must list:
 //   Authorized JavaScript origin : http://localhost:3100  (+ deployed client)
-//   Authorized redirect URI      : http://localhost:5000/api/auth/google/callback
-//                                  (+ deployed server URL with the same path)
+// The redirect flow (GET /google + /google/callback) is kept as an
+// alternative; only it needs GOOGLE_CLIENT_SECRET + GOOGLE_REDIRECT_URI
+// and Authorized redirect URI http://localhost:5000/api/auth/google/callback.
 interface GoogleConfig {
   clientId: string;
   clientSecret: string;
