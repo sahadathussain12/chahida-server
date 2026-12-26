@@ -62,8 +62,17 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   // Full error stays in server logs; client only sees a safe message.
   console.error(`${req.requestId || "-"} error:`, err instanceof Error ? err.message : err);
   if (res.headersSent) return;
+  const code = (err as { code?: string } | null)?.code;
   res.status(status).json({
-    error: status === 413 ? "Request body too large" : status < 500 ? "Bad request" : "Server error",
+    error:
+      code === "DATABASE_UNAVAILABLE"
+        ? "Database unavailable. Please try again shortly."
+        : status === 413
+          ? "Request body too large"
+          : status < 500
+            ? "Bad request"
+            : "Server error",
+    ...(code ? { code } : {}),
     requestId: req.requestId,
   });
 }

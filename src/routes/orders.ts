@@ -5,14 +5,19 @@ import { deliveryCharge, validateCoupon } from "../data/commerce";
 import {
   createOrderServer,
   findCoupon,
+  getOrderServer,
   getProductById,
+  InsufficientStockError,
   listOrdersServer,
   listZones,
   updateOrderStatusServer,
   createNotification,
 } from "../lib/store";
+import { parsePagination } from "../lib/pagination";
+import { cacheClear } from "../lib/cache";
 import { dispatchAutomation, getSyncLogs } from "../lib/automation";
-import { optionalAuth, requireAdmin } from "./auth";
+import { sendOrderEmail } from "../lib/email";
+import { optionalAuth, requireAdmin, requireAuth } from "./auth";
 import {
   badRequest,
   cleanEmail,
@@ -32,8 +37,8 @@ const PAYMENT_STATUSES = new Set(["UNPAID", "PAID", "FAILED", "REFUNDED"]);
 // GET /api/orders/track/:orderNumber — public tracking, status only
 // (no customer name/phone/address leaks to whoever has the number).
 router.get("/track/:orderNumber", async (req, res) => {
-  const orders = await listOrdersServer();
-  const o: any = orders.find((x: any) => x.orderNumber === req.params.orderNumber);
+  // Direct lookup — tracking must work for orders older than any page (F8).
+  const o: any = await getOrderServer(req.params.orderNumber);
   if (!o) return res.status(404).json({ error: "Order not found" });
   res.json({
     orderNumber: o.orderNumber,
@@ -46,8 +51,25 @@ router.get("/track/:orderNumber", async (req, res) => {
   });
 });
 
-router.get("/", requireAdmin, async (_req, res) => {
-  res.json({ orders: await listOrdersServer(), syncLogs: getSyncLogs() });
+// GET /api/orders/mine?page=1&limit=20 — F2: the logged-in customer's own
+// orders (linked at checkout via optionalAuth), newest first, paginated.
+// Guest orders (no userId) never appear here. Shape:
+// { orders: Order[], pagination: {page,limit,total,totalPages,hasNext,hasPrev}, total }
+router.get("/mine", requireAuth, async (req, res) => {
+  const page = parsePagination(req.query as Record<string, unknown>, 20, 100);
+  const { orders, pagination } = await listOrdersServer(page, { userId: req.userId });
+  res.json({ orders, pagination, total: pagination.total });
+});
+
+// GET /api/orders?page=1&limit=50 (admin) — paginated, with total (F8).
+router.get("/", requireAdmin, async (req, res) => {
+  const page = parsePagination(req.query as Record<string, unknown>, 50, 100);
+  const status =
+    typeof req.query.status === "string" && ORDER_STATUSES.has(req.query.status)
+      ? req.query.status
+      : undefined;
+  const { orders, pagination } = await listOrdersServer(page, { orderStatus: status });
+  res.json({ orders, pagination, total: pagination.total, syncLogs: getSyncLogs() });
 });
 
 // POST /api/orders — S2/S6: the client sends only product IDs + quantities,
@@ -130,8 +152,27 @@ router.post("/", optionalAuth, async (req, res) => {
     idempotencyKey,
     createdAt: new Date().toISOString(),
   };
-  const { order: saved, duplicate } = await createOrderServer(order);
+  let saved: Order;
+  let duplicate: boolean;
+  try {
+    // F5: stock is checked + reduced atomically inside createOrderServer;
+    // a duplicate idempotencyKey reserves nothing and returns the original.
+    ({ order: saved, duplicate } = await createOrderServer(order));
+  } catch (err) {
+    if (err instanceof InsufficientStockError)
+      return res.status(409).json({
+        error: err.message,
+        code: err.code,
+        productId: err.productId,
+        available: err.available,
+        requested: err.requested,
+      });
+    throw err;
+  }
+  if (!duplicate) cacheClear(); // stock changed — product list must not go stale
   if (!duplicate) {
+    // Congratulations email to the customer (SKIPPED+logged if no email/env).
+    sendOrderEmail(saved, "created").catch(() => {});
     createNotification("New order 🛒", `${saved.orderNumber} — ৳${saved.totalAmount}`).catch(() => {});
     dispatchAutomation("order.created", {
       OrderNumber: saved.orderNumber,
@@ -162,8 +203,39 @@ router.patch("/:orderNumber/status", requireAdmin, async (req, res) => {
     patch.paymentStatus = req.body.paymentStatus;
   }
   if (!patch.orderStatus && !patch.paymentStatus) return badRequest(res, "Nothing to update");
-  const order = await updateOrderStatusServer(orderNumber, patch);
+  let order;
+  try {
+    // F5: CANCELLED restores reserved stock exactly once (in the store).
+    order = await updateOrderStatusServer(orderNumber, patch);
+  } catch (err) {
+    if (err instanceof InsufficientStockError)
+      return res.status(409).json({ error: err.message, code: err.code, productId: err.productId, available: err.available });
+    throw err;
+  }
   if (!order) return res.status(404).json({ error: "Order not found" });
+  if (patch.orderStatus) cacheClear();
+  res.json({ ok: true, order });
+});
+
+// POST /api/orders/:orderNumber/cancel — F5/F2: the owner (or an admin)
+// cancels a PENDING/CONFIRMED order; reserved stock is restored once.
+// Cancelling again is idempotent. Someone else's order looks like 404.
+router.post("/:orderNumber/cancel", requireAuth, async (req, res) => {
+  const orderNumber = cleanString(req.params.orderNumber, 3, 64);
+  if (!orderNumber) return badRequest(res, "Invalid order number");
+  const existing: any = await getOrderServer(orderNumber);
+  if (!existing || (existing.userId !== req.userId && req.userRole !== "ADMIN"))
+    return res.status(404).json({ error: "Order not found" });
+  if (existing.orderStatus === "CANCELLED")
+    return res.json({ ok: true, alreadyCancelled: true, order: existing });
+  if (existing.orderStatus !== "PENDING" && existing.orderStatus !== "CONFIRMED")
+    return res.status(409).json({
+      error: `A ${existing.orderStatus.toLowerCase()} order cannot be cancelled online. Please contact support.`,
+      code: "ORDER_NOT_CANCELLABLE",
+    });
+  const order = await updateOrderStatusServer(orderNumber, { orderStatus: "CANCELLED" });
+  cacheClear();
+  createNotification("Order cancelled", `${orderNumber} was cancelled; stock restored.`).catch(() => {});
   res.json({ ok: true, order });
 });
 

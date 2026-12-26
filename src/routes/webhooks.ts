@@ -2,6 +2,7 @@ import { Router } from "express";
 import crypto from "crypto";
 import { claimIdempotency, getOrderServer, markOrderPaidServer, createNotification } from "../lib/store";
 import { dispatchAutomation } from "../lib/automation";
+import { sendOrderEmail } from "../lib/email";
 
 // Payment confirmation (S1/S4): an order becomes PAID only after verified
 // server-side gateway confirmation (Stripe webhook below) or by an admin
@@ -14,6 +15,7 @@ async function markPaid(orderNumber: string, method: string, transactionId?: str
   const transitioned = await markOrderPaidServer(orderNumber);
   if (!transitioned) return; // already PAID — do not re-notify/re-dispatch
   const order: any = await getOrderServer(orderNumber).catch(() => null);
+  if (order) sendOrderEmail(order, "paid").catch(() => {});
   createNotification("Payment confirmed ✅", `${orderNumber} is now PAID.`).catch(() => {});
   if (order?.userId)
     createNotification("Payment confirmed ✅", `${orderNumber} is now PAID.`, {

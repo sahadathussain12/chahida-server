@@ -112,7 +112,7 @@ try {
 // S3 production: refuse to start without JWT_SECRET; no default admin.
 async function spawnProd(env, port) {
   const proc = spawn("node", ["dist/index.js"], { env: { ...process.env, PORT: String(port),
-    NODE_ENV: "production", MONGODB_URI: "", ...env }, stdio: "ignore" });
+    NODE_ENV: "production", MONGODB_URI: "", ALLOW_IN_MEMORY_DB: "true", ...env }, stdio: "ignore" });
   await wait(1500);
   let up = false;
   try { up = (await fetch(`http://localhost:${port}/health`)).ok; } catch {}
@@ -135,7 +135,7 @@ check("S3 no default admin in production", prod.loginStatus === 401, `login=${pr
 // S4: webhook rejected when secret missing (production server has none set).
 {
   const proc = spawn("node", ["dist/index.js"], { env: { ...process.env, PORT: "5059",
-    NODE_ENV: "production", MONGODB_URI: "", JWT_SECRET: "prod-test-secret-at-least-32-characters!",
+    NODE_ENV: "production", MONGODB_URI: "", ALLOW_IN_MEMORY_DB: "true", JWT_SECRET: "prod-test-secret-at-least-32-characters!",
     STRIPE_WEBHOOK_SECRET: "" }, stdio: "ignore" });
   await wait(1500);
   const r = await fetch("http://localhost:5059/api/webhooks/stripe", { method: "POST",

@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { agentReply, AgentReply, ChatTurn } from "../lib/agent";
-import { PRODUCTS, priceOf, fmt, Order } from "../data/products";
-import { SEED_ZONES, SEED_COUPONS } from "../data/commerce";
+import { priceOf, fmt, Order, Product } from "../data/products";
+import { Coupon, DeliveryZone } from "../data/commerce";
+import { listCoupons, listProducts, listZones } from "../lib/store";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Chahida Sahay API — POST /api/agent { message, history?, orders? }
@@ -21,19 +22,19 @@ const router = Router();
 // Intents answered from exact data only.
 const EXACT_INTENTS = new Set(["order", "warranty", "payment-help"]);
 
-function catalogContext(): string {
-  return PRODUCTS.map(
+function catalogContext(products: Product[]): string {
+  return products.map(
     (x) =>
       `- id:${x.id} | ${x.title} (${x.bn}) | ${fmt(priceOf(x))} | stock ${x.stock} | ` +
       `warranty ${x.warrantyMonths} months | rating ${x.rating} | category ${x.category}`,
   ).join("\n");
 }
 
-function systemPrompt(orders: Order[]): string {
-  const zones = SEED_ZONES.map(
+function systemPrompt(orders: Order[], products: Product[], zoneRows: DeliveryZone[], couponRows: Coupon[]): string {
+  const zones = zoneRows.map(
     (z) => `${z.name}: ${fmt(z.charge)}${z.freeAbove ? ` (free above ${fmt(z.freeAbove)})` : ""}`,
   ).join("; ");
-  const coupons = SEED_COUPONS.filter((c) => c.active).map((c) => c.code).join(", ");
+  const coupons = couponRows.filter((c) => c.active).map((c) => c.code).join(", ");
   const orderInfo = orders.length
     ? orders.map((o) => `${o.orderNumber}: ${o.orderStatus}, payment ${o.paymentStatus}, total ${fmt(o.totalAmount)}`).join("; ")
     : "none";
@@ -50,14 +51,14 @@ function systemPrompt(orders: Order[]): string {
     `Customer orders: ${orderInfo}.`,
     "",
     "CATALOG (id | title | price | stock | warranty | rating | category):",
-    catalogContext(),
+    catalogContext(products),
     "",
     'Reply with ONLY a JSON object, no markdown: {"text": "your chat reply", "products": ["product-id", ...], "chips": ["short follow-up", ...]}',
     "products: ids you mentioned (max 3, from catalog). chips: 2-3 short follow-up replies in the user's language.",
   ].join("\n");
 }
 
-async function llmReply(message: string, history: ChatTurn[], orders: Order[]): Promise<AgentReply | null> {
+async function llmReply(message: string, history: ChatTurn[], orders: Order[], products: Product[], zones: DeliveryZone[], coupons: Coupon[]): Promise<AgentReply | null> {
   const apiKey = process.env.AI_API_KEY;
   if (!apiKey) return null;
   const baseUrl = (process.env.AI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
@@ -74,7 +75,7 @@ async function llmReply(message: string, history: ChatTurn[], orders: Order[]): 
         temperature: 0.6,
         max_tokens: 500,
         messages: [
-          { role: "system", content: systemPrompt(orders) },
+          { role: "system", content: systemPrompt(orders, products, zones, coupons) },
           ...history.slice(-10).map((h) => ({
             role: h.role === "bot" ? "assistant" : "user",
             content: h.text,
@@ -89,14 +90,14 @@ async function llmReply(message: string, history: ChatTurn[], orders: Order[]): 
     const json = JSON.parse(raw.replace(/```json|```/g, "").trim());
     if (!json?.text || typeof json.text !== "string") return null;
     // Only allow real catalog ids — the LLM cannot invent products.
-    const validIds = new Set(PRODUCTS.map((x) => x.id));
-    const products = Array.isArray(json.products)
+    const validIds = new Set(products.map((x) => x.id));
+    const productIds = Array.isArray(json.products)
       ? json.products.filter((id: unknown) => typeof id === "string" && validIds.has(id)).slice(0, 3)
       : undefined;
     const chips = Array.isArray(json.chips)
       ? json.chips.filter((c: unknown) => typeof c === "string").slice(0, 3)
       : undefined;
-    return { text: json.text, products, chips, intent: "llm" };
+    return { text: json.text, products: productIds, chips, intent: "llm" };
   } catch {
     return null; // network / timeout / bad JSON → rule-based fallback
   } finally {
@@ -116,10 +117,17 @@ router.post("/", async (req, res) => {
         .slice(-10)
     : [];
 
-  const rule = agentReply(message, safeOrders, safeHistory);
+  // F1: both brains answer from the live DB catalog (seller products,
+  // real stock/prices) and DB zones/coupons — never the seed list alone.
+  const [products, zones, coupons] = await Promise.all([
+    listProducts(),
+    listZones(),
+    listCoupons(),
+  ]);
+  const rule = agentReply(message, safeOrders, safeHistory, products, { zones, coupons });
   if (rule.intent && EXACT_INTENTS.has(rule.intent)) return res.json(rule);
 
-  const llm = await llmReply(message, safeHistory, safeOrders);
+  const llm = await llmReply(message, safeHistory, safeOrders, products, zones, coupons);
   res.json(llm ?? rule);
 });
 

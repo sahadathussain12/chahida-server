@@ -424,7 +424,9 @@ export type Order = {
   paymentStatus: string;
   orderStatus: string;
   transactionId?: string;
-  userId?: string; // set by server when checkout was logged in
+  userId?: string; // set by server when checkout was logged in (F2); absent = guest
+  stockReserved?: boolean; // F5: stock was atomically reduced for this order
+  stockRestored?: boolean; // F5: stock already returned (cancel) — restore only once
   idempotencyKey: string;
   createdAt: string;
 };

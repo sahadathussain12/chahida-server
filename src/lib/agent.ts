@@ -1,5 +1,5 @@
 import { PRODUCTS, CATEGORIES, fmt, priceOf, Order, Product } from "../data/products";
-import { SEED_ZONES, SEED_COUPONS } from "../data/commerce";
+import { SEED_ZONES, SEED_COUPONS, Coupon, DeliveryZone } from "../data/commerce";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Chahida Sahay (চাহিদা সহায়) — conversational shopping assistant.
@@ -105,8 +105,8 @@ const SYNONYMS: Record<string, string[]> = {
   "baby-lotion": ["lotion", "লোশন"],
   "feeding-bottle": ["bottle", "বোতল", "feeder"],
 };
-function matchProducts(q: string): Product[] {
-  const scored = PRODUCTS.map((x) => {
+function matchProducts(q: string, catalog: Product[]): Product[] {
+  const scored = catalog.map((x) => {
     let score = 0;
     const hay = [x.title.toLowerCase(), x.bn, ...x.tags.map((s) => s.toLowerCase())];
     for (const h of hay) if (h.length > 2 && q.includes(h)) score += 3;
@@ -119,11 +119,11 @@ function matchProducts(q: string): Product[] {
 }
 
 // ── Conversation memory: what did we suggest / discuss before? ─────────────
-function previousProducts(history: ChatTurn[]): Product[] {
+function previousProducts(history: ChatTurn[], catalog: Product[]): Product[] {
   const lastBot = [...history].reverse().find((h) => h.role === "bot");
   if (!lastBot) return [];
   // Products are remembered in the order they were shown in that message.
-  return PRODUCTS.filter((x) => lastBot.text.includes(x.title)).sort(
+  return catalog.filter((x) => lastBot.text.includes(x.title)).sort(
     (a, b) => lastBot.text.indexOf(a.title) - lastBot.text.indexOf(b.title),
   );
 }
@@ -150,7 +150,17 @@ function reasonFor(x: Product, lang: Lang): string {
 
 // Conversational recommendation: intro line, items with reasons, follow-up.
 function recommend(list: Product[], lang: Lang, intro: string, intent = "recommend"): AgentReply {
-  const shown = list.slice(0, 3);
+  // F5/F1: only recommend what is actually in stock right now.
+  const shown = list.filter((x) => x.stock > 0).slice(0, 3);
+  if (!shown.length)
+    return {
+      text: t(lang,
+        "দুঃখিত, ওই পণ্যগুলো এখন স্টকে নেই। অন্য কিছু দেখাবো?",
+        "Dukkho, oi product gulo ekhon stock e nai. Onno kichu dekhabo?",
+        "Sorry, those are out of stock right now. Shall I show you something else?"),
+      chips: QUICK_CHIPS,
+      intent,
+    };
   const lines = shown.map(
     (x) => `• ${x.title} — ${fmt(priceOf(x))}${reasonFor(x, lang) ? ` (${reasonFor(x, lang)})` : ""}`,
   );
@@ -179,12 +189,18 @@ export function agentReply(
   qRaw: string,
   orders: Order[] = [],
   history: ChatTurn[] = [],
+  // F1: the server passes the live DB catalog (seller products + real
+  // stock); the seed catalog is only the offline/client fallback.
+  catalog: Product[] = PRODUCTS,
+  // Live delivery zones / coupons from the DB when the server has them;
+  // seed values are only the offline fallback.
+  shop: { zones?: DeliveryZone[]; coupons?: Coupon[] } = {},
 ): AgentReply {
   const q = qRaw.toLowerCase().trim();
   const lang = detectLang(qRaw, history);
-  const prev = previousProducts(history);
+  const prev = previousProducts(history, catalog);
   const budget = parseBudget(qRaw);
-  const matched = matchProducts(q);
+  const matched = matchProducts(q, catalog);
 
   // Greeting / small talk — short and warm, like a person.
   if (/^(assalamu|আসসালামু|সালাম|salam|hello|hi|hey|হাই|হ্যালো)/.test(q) && q.length < 40)
@@ -304,7 +320,7 @@ export function agentReply(
 
   // Delivery / payment methods / coupon / return — shop facts, conversationally.
   if (has(q, "delivery", "ডেলিভারি", "charge koto", "চার্জ কত", "koydin", "কয়দিন", "kobe pabo", "কবে পাব")) {
-    const zones = SEED_ZONES.map((z) => `• ${z.name}: ${fmt(z.charge)}${z.freeAbove ? ` (${fmt(z.freeAbove)}+ ${t(lang, "অর্ডারে ফ্রি", "order e free", "orders free")})` : ""}`).join("\n");
+    const zones = (shop.zones?.length ? shop.zones : SEED_ZONES).map((z) => `• ${z.name}: ${fmt(z.charge)}${z.freeAbove ? ` (${fmt(z.freeAbove)}+ ${t(lang, "অর্ডারে ফ্রি", "order e free", "orders free")})` : ""}`).join("\n");
     return {
       text: t(lang,
         `ডেলিভারি চার্জ এলাকা অনুযায়ী:\n${zones}\nসাধারণত ২–৪ দিনে পৌঁছে যায়। আপনি কোন এলাকায় আছেন? তাহলে হিসাবটা ঠিকঠাক বলে দিই।`,
@@ -322,7 +338,7 @@ export function agentReply(
       intent: "payment-methods",
     };
   if (has(q, "coupon", "কুপন", "discount", "ছাড়", "char ache", "offer", "অফার", "promo")) {
-    const c = SEED_COUPONS.filter((x) => x.active);
+    const c = (shop.coupons?.length ? shop.coupons : SEED_COUPONS).filter((x) => x.active);
     return {
       text: t(lang,
         `আছে তো! এখন চলছে: ${c.map((x) => x.code).join(", ")}। Checkout-এ কোডটা বসালেই ছাড় পেয়ে যাবেন। কেনাকাটা শুরু করবো?`,
@@ -367,10 +383,10 @@ export function agentReply(
     const b = budget ?? previousBudget(history);
     const shownIds = new Set(
       history.filter((h) => h.role === "bot").flatMap((h) =>
-        PRODUCTS.filter((x) => h.text.includes(x.title)).map((x) => x.id),
+        catalog.filter((x) => h.text.includes(x.title)).map((x) => x.id),
       ),
     );
-    const rest = PRODUCTS.filter((x) => !shownIds.has(x.id) && (!b || priceOf(x) <= b))
+    const rest = catalog.filter((x) => !shownIds.has(x.id) && (!b || priceOf(x) <= b))
       .sort((a, c) => c.rating - a.rating);
     if (rest.length)
       return recommend(rest, lang, t(lang,
@@ -423,11 +439,11 @@ export function agentReply(
     // Merge tag-matched products with the gift-worthy pool (deduped),
     // so a gift search never returns just one lonely option.
     const seen = new Set<string>();
-    let pool = [...matched, ...giftPool(person)].filter((x) =>
+    let pool = [...matched, ...giftPool(person, catalog)].filter((x) =>
       seen.has(x.id) ? false : (seen.add(x.id), true),
     );
     if (b) pool = pool.filter((x) => priceOf(x) <= b);
-    if (!pool.length && b) pool = PRODUCTS.filter((x) => priceOf(x) <= b).sort((a, c) => c.rating - a.rating);
+    if (!pool.length && b) pool = catalog.filter((x) => priceOf(x) <= b).sort((a, c) => c.rating - a.rating);
     if (pool.length)
       return recommend(pool, lang, t(lang,
         `${person ? person.bn + " জন্য " : ""}${b ? fmt(b) + " বাজেটে " : ""}এগুলো উপহার হিসেবে দারুণ হবে:`,
@@ -445,13 +461,13 @@ export function agentReply(
   // Budget shopping (with or without a specific product/category).
   if (budget) {
     let pool = matched.length ? matched.filter((x) => priceOf(x) <= budget) : [];
-    if (!pool.length) pool = PRODUCTS.filter((x) => priceOf(x) <= budget).sort((a, c) => c.rating - a.rating);
+    if (!pool.length) pool = catalog.filter((x) => priceOf(x) <= budget).sort((a, c) => c.rating - a.rating);
     if (!pool.length)
       return {
         text: t(lang,
-          `${fmt(budget)} বাজেটে এখন কিছু মিলছে না। সবচেয়ে কম দামেরটা ${fmt(Math.min(...PRODUCTS.map(priceOf)))} থেকে শুরু — বাজেট একটু বাড়িয়ে দেখবেন?`,
-          `${fmt(budget)} budget e ekhon kichu milche na. Sobcheye kom damer ta ${fmt(Math.min(...PRODUCTS.map(priceOf)))} theke shuru — budget ektu bariye dekhben?`,
-          `Nothing fits ${fmt(budget)} right now. Prices start from ${fmt(Math.min(...PRODUCTS.map(priceOf)))} — could you stretch the budget a bit?`),
+          `${fmt(budget)} বাজেটে এখন কিছু মিলছে না। সবচেয়ে কম দামেরটা ${fmt(Math.min(...catalog.map(priceOf)))} থেকে শুরু — বাজেট একটু বাড়িয়ে দেখবেন?`,
+          `${fmt(budget)} budget e ekhon kichu milche na. Sobcheye kom damer ta ${fmt(Math.min(...catalog.map(priceOf)))} theke shuru — budget ektu bariye dekhben?`,
+          `Nothing fits ${fmt(budget)} right now. Prices start from ${fmt(Math.min(...catalog.map(priceOf)))} — could you stretch the budget a bit?`),
         intent: "budget",
       };
     return recommend(pool, lang, t(lang,
@@ -470,10 +486,10 @@ export function agentReply(
       "Yes, we have that! See how these look:"));
   }
   if (has(q, "sosta", "সস্তা", "cheap", "kom dam", "কম দাম", "lowest"))
-    return recommend([...PRODUCTS].sort((a, c) => priceOf(a) - priceOf(c)), lang,
+    return recommend([...catalog].sort((a, c) => priceOf(a) - priceOf(c)), lang,
       t(lang, "কম দামের মধ্যে সেরাগুলো:", "Kom damer moddhe seragulo:", "Best of the budget-friendly ones:"));
   if (has(q, "best", "সেরা", "sera", "popular", "জনপ্রিয়", "ki ki ache", "কী কী আছে", "dekhao", "দেখাও", "show"))
-    return recommend([...PRODUCTS].sort((a, c) => c.rating - a.rating), lang,
+    return recommend([...catalog].sort((a, c) => c.rating - a.rating), lang,
       t(lang, "আমাদের সবচেয়ে পছন্দের পণ্যগুলো:", "Amader sobcheye pochonder product gulo:", "Our most loved products:"));
 
   // Unknown — clarify like a person, offer paths, never dump a list.
@@ -514,10 +530,10 @@ function giftPerson(q: string): { bn: string; banglish: string; en: string; ids:
     return { bn: "পড়াশোনার জন্য", banglish: "Porashonar jonno", en: "studying", ids: ["desk-lamp", "notebook-pack", "calculator"] };
   return null;
 }
-function giftPool(person: ReturnType<typeof giftPerson>): Product[] {
-  if (person) return person.ids.map((id) => PRODUCTS.find((x) => x.id === id)!).filter(Boolean);
+function giftPool(person: ReturnType<typeof giftPerson>, catalog: Product[]): Product[] {
+  if (person) return person.ids.map((id) => catalog.find((x) => x.id === id)!).filter(Boolean);
   // Generic gift-worthy: well-rated, giftable price band.
-  return PRODUCTS.filter((x) => x.rating >= 4.6 && priceOf(x) >= 350 && priceOf(x) <= 3000)
+  return catalog.filter((x) => x.rating >= 4.6 && priceOf(x) >= 350 && priceOf(x) <= 3000)
     .sort((a, b) => b.rating - a.rating);
 }
 

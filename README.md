@@ -1,7 +1,12 @@
 # Chahida Server (চাহিদা — Backend)
 
 Express + TypeScript API. Native MongoDB driver (no Mongoose).
-Runs on seed/in-memory data when `MONGODB_URI` is empty.
+Runs on seed/in-memory data in dev when `MONGODB_URI` is empty. In
+production `MONGODB_URI` is required: if Mongo is unreachable the API
+answers `503 DATABASE_UNAVAILABLE` and `/health` reports
+`"database":"mongodb (unavailable)"` (with connect retry) — never a
+silent in-memory fallback. `ALLOW_IN_MEMORY_DB=true` opts into a
+throwaway preview only.
 
 ## Run (প্রথমবার)
 ```bash
@@ -32,9 +37,18 @@ npm run dev
 - `PUT /api/products/:id` (edit) · `DELETE /api/products/:id`
   (SELLER only own products, ADMIN all; seed products belong to
   `chahida-official`)
-- `GET /api/seller/products` · `GET /api/seller/stats`
+- `GET /api/seller/products` · `GET /api/seller/orders` · `GET /api/seller/stats`
   (SELLER own data, ADMIN marketplace-wide)
-- `GET/POST /api/orders`
+- `POST /api/orders` (guest or logged-in; logged-in orders link to the
+  user; stock is checked + reduced atomically — `409 INSUFFICIENT_STOCK`
+  when a line cannot be fulfilled, nothing is reserved/saved)
+- `GET /api/orders/mine?page=1&limit=20` (login) — own orders, paginated
+- `POST /api/orders/:orderNumber/cancel` (owner/admin) — cancels a
+  PENDING/CONFIRMED order and restores stock exactly once
+- `GET /api/orders?page=1&limit=50` (admin) · `GET /api/orders/track/:orderNumber`
+- List endpoints accept `?page=&limit=` (limit max 100) and return
+  `{ pagination: {page,limit,total,totalPages,hasNext,hasPrev}, total }`;
+  analytics/seller-stats totals count ALL orders (no 100 cap)
 - `POST /api/webhooks/payment` (idempotent payment confirmation)
 - `POST /api/agent` (Chahida Sahay chat assistant) — body `{ message, history?, orders? }`;
   talks conversationally in Bangla / Banglish / English and remembers the
@@ -79,7 +93,8 @@ npm run dev
 ## Security + scale basics
 - Security headers on every response, `X-Request-Id` + one log line per
   request (no bodies/tokens logged), errors never leak stack traces.
-- Rate limits per IP: global 600/min, auth 30/15min, agent 30/min
+- Rate limits per IP: global 600/min, auth 30/15min (only register/login/
+  google — `GET /api/auth/me` is exempt), agent 30/min
   (tunable via `RATE_LIMIT_*` in `.env`). In-memory counters — move to
   Redis when running multiple server instances.
 - Strict CORS: only origins in `CLIENT_URL` (comma separated). JSON body
@@ -111,6 +126,15 @@ Env: `N8N_WEBHOOK_URL`, `ZAPIER_WEBHOOK_URL`, `WEBHOOK_SECRET`,
   (OrderNumber, CustomerName, CustomerPhone, TotalAmount, PaymentMethod,
   PaymentStatus, OrderStatus, TransactionID) — অজানা field পাঠালে Airtable
   পুরো record reject করে, তাই email/stock Airtable-এ যায় না।
+
+## Order congratulations email
+Order তৈরি হলেই customer-এর email-এ (checkout-এ email দিলে) Bangla+English
+"Congratulations! Your order is confirmed" email যায় — order number, items,
+total, payment, delivery address সহ। Payment PAID হলেও confirmation email যায়।
+Transport একটা বসাও (`.env`-এ নিজে, chat-এ নয়): SMTP
+(`SMTP_HOST/PORT/USER/PASS/FROM`, Gmail হলে app password) অথবা Resend
+(`RESEND_API_KEY` + `EMAIL_FROM`)। কোনোটাই না থাকলে email SKIPPED log হয়,
+site/order ঠিকমতোই চলবে — ভুয়া "sent" দেখানো হয় না।
 
 ## Deploy (Vercel) + analytics/notifications
 Deploy order: আগে এই server, তারপর client, শেষে `CLIENT_URL` update।

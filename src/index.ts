@@ -16,7 +16,8 @@ import reviews from "./routes/reviews";
 import payments from "./routes/payments";
 import { securityHeaders, requestLogger, notFound, errorHandler } from "./middleware/security";
 import { assertProductionConfig } from "./lib/auth";
-import { globalLimit, authLimit, agentLimit, ttsLimit } from "./middleware/rate-limit";
+import { globalLimit, agentLimit, ttsLimit } from "./middleware/rate-limit";
+import { databaseStatus, getDb, isDatabaseRequired, DatabaseUnavailableError } from "./lib/mongodb";
 
 // Chahida Server — Express + TypeScript API for chahida-client.
 assertProductionConfig(); // S3: refuse to start in production without a real JWT_SECRET
@@ -57,23 +58,46 @@ app.use(express.json({ limit: "100kb" }));
 app.use(globalLimit);
 
 // Health check for uptime monitors / load balancers (no auth, no secrets).
-const health = (_req: express.Request, res: express.Response) =>
-  res.json({
-    ok: true,
+// F7: reports the REAL database state (ping), 503 when Mongo is expected
+// but unreachable — never a green lie over silent in-memory data.
+const health = async (_req: express.Request, res: express.Response) => {
+  const db = await databaseStatus();
+  res.status(db.ok ? 200 : 503).json({
+    ok: db.ok,
     name: "Chahida Server",
     uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
-    database: process.env.MONGODB_URI ? "mongodb" : "in-memory (preview)",
+    database: db.database,
+    databaseMode: db.mode,
+    connectAttempts: db.connectAttempts,
+    ...(db.error ? { error: db.error } : {}),
   });
+};
 app.get("/", health);
 app.get("/health", health);
 app.get("/api/health", health);
+
+// F7 gate: when a database is expected but unreachable, API routes answer
+// 503 DATABASE_UNAVAILABLE instead of serving/saving in-memory data.
+// (Health above stays reachable so monitors see the real status; TTS
+// needs no database and is exempt.)
+app.use("/api", async (req, res, next) => {
+  if (req.path.startsWith("/tts") || !isDatabaseRequired()) return next();
+  try {
+    await getDb();
+    next();
+  } catch (err) {
+    if (err instanceof DatabaseUnavailableError)
+      return res.status(503).json({ error: "Database unavailable. Please try again shortly.", code: err.code });
+    next(err);
+  }
+});
 
 app.use("/api/products", products);
 app.use("/api/orders", orders);
 app.use("/api/webhooks", webhooks);
 app.use("/api/agent", agentLimit, agent);
 app.use("/api/notifications", notifications);
-app.use("/api/auth", authLimit, auth);
+app.use("/api/auth", auth); // F6: strict limit is per-route inside auth.ts
 app.use("/api/coupons", coupons);
 app.use("/api/zones", zones);
 app.use("/api/tts", ttsLimit, tts);

@@ -1,37 +1,72 @@
 import { Router } from "express";
-import { listOrdersServer, listProducts, listProductsBySeller } from "../lib/store";
+import { listAllOrdersServer, listProducts, listProductsBySeller } from "../lib/store";
+import { paginate, parsePagination } from "../lib/pagination";
 import { requireSellerOrAdmin } from "./auth";
 
 // Seller dashboard data. A SELLER sees only own products/orders; ADMIN
 // sees the whole marketplace so the same dashboard works for support.
+// F8: stats aggregate over ALL orders (no 100 cap); list endpoints take
+// ?page=&limit= and return pagination meta with the real total.
 const router = Router();
 
 async function visibleProducts(req: any) {
   return req.userRole === "ADMIN" ? listProducts() : listProductsBySeller(req.userId);
 }
 
-// GET /api/seller/products
-router.get("/products", requireSellerOrAdmin, async (req, res) => {
-  res.json({ products: await visibleProducts(req) });
-});
-
-// GET /api/seller/stats
-router.get("/stats", requireSellerOrAdmin, async (req, res) => {
+/** Orders containing this seller's products (all orders for ADMIN), newest
+ *  first, with items trimmed to the seller's own lines for privacy. */
+async function relevantOrders(req: any) {
   const products = await visibleProducts(req);
   const productIds = new Set(products.map((product) => product.id));
-  const orders = (await listOrdersServer()) as any[];
+  const orders = (await listAllOrdersServer()) as any[];
+  const relevant = [];
+  for (const order of orders) {
+    const ownItems = (order.items || []).filter((item: any) => productIds.has(item.id));
+    if (!ownItems.length) continue;
+    relevant.push(
+      req.userRole === "ADMIN"
+        ? order
+        : {
+            ...order,
+            items: ownItems,
+            ownTotal: ownItems.reduce(
+              (s: number, i: any) => s + (Number(i.qty) || 0) * (Number(i.price) || 0),
+              0,
+            ),
+          },
+    );
+  }
+  return { products, relevant };
+}
 
+// GET /api/seller/products?page=1&limit=100
+router.get("/products", requireSellerOrAdmin, async (req, res) => {
+  const page = parsePagination(req.query as Record<string, unknown>, 100, 100);
+  const { items, pagination } = paginate(await visibleProducts(req), page);
+  res.json({ products: items, pagination, total: pagination.total });
+});
+
+// GET /api/seller/orders?page=1&limit=20 — orders with own products.
+router.get("/orders", requireSellerOrAdmin, async (req, res) => {
+  const page = parsePagination(req.query as Record<string, unknown>, 20, 100);
+  const { relevant } = await relevantOrders(req);
+  const { items, pagination } = paginate(relevant, page);
+  res.json({ orders: items, pagination, total: pagination.total });
+});
+
+// GET /api/seller/stats?page=1&limit=10 — totals over all orders, plus a
+// paginated recentOrders page.
+router.get("/stats", requireSellerOrAdmin, async (req, res) => {
+  const { products, relevant } = await relevantOrders(req);
   let orderCount = 0;
   let unitsSold = 0;
   let revenueEstimate = 0;
   let paidRevenue = 0;
 
-  for (const order of orders) {
-    const ownItems = (order.items || []).filter((item: any) => productIds.has(item.id));
-    if (!ownItems.length || order.orderStatus === "CANCELLED") continue;
-
+  for (const order of relevant) {
+    if (order.orderStatus === "CANCELLED") continue;
     orderCount += 1;
-    for (const item of ownItems) {
+    for (const item of order.items || []) {
       const qty = Number(item.qty) || 0;
       const amount = qty * (Number(item.price) || 0);
       unitsSold += qty;
@@ -40,6 +75,8 @@ router.get("/stats", requireSellerOrAdmin, async (req, res) => {
     }
   }
 
+  const page = parsePagination(req.query as Record<string, unknown>, 10, 100);
+  const { items, pagination } = paginate(relevant, page);
   res.json({
     stats: {
       productCount: products.length,
@@ -50,6 +87,9 @@ router.get("/stats", requireSellerOrAdmin, async (req, res) => {
       revenueEstimate,
       paidRevenue,
     },
+    recentOrders: items,
+    pagination,
+    total: pagination.total,
   });
 });
 

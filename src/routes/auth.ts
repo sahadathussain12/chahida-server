@@ -10,6 +10,11 @@ import {
   ensureSeedAdmin,
 } from "../lib/store";
 import { badRequest, cleanEmail, cleanPhone, cleanString } from "../middleware/validate";
+import { authLimit } from "../middleware/rate-limit";
+
+// F6: the strict auth rate limit guards only credential endpoints
+// (register/login/google). GET /me is a normal authenticated read and
+// must not burn the login budget — it stays under the global limit only.
 
 const router = Router();
 
@@ -67,7 +72,7 @@ export function requireSellerOrAdmin(req: Request, res: Response, next: NextFunc
 }
 
 // POST /api/auth/register  { name, email, password, phone?, role?: CUSTOMER|SELLER }
-router.post("/register", async (req, res) => {
+router.post("/register", authLimit, async (req, res) => {
   await ensureSeedAdmin();
   const { role } = req.body || {};
   const name = cleanString(req.body?.name, 2, 80);
@@ -99,7 +104,7 @@ router.post("/register", async (req, res) => {
 });
 
 // POST /api/auth/login  { email, password }
-router.post("/login", async (req, res) => {
+router.post("/login", authLimit, async (req, res) => {
   await ensureSeedAdmin();
   const email = cleanEmail(req.body?.email);
   const password = cleanString(req.body?.password, 1, 128);
@@ -218,7 +223,7 @@ export async function loginWithGoogleProfile(info: GoogleTokenInfo) {
 // POST /api/auth/google  { credential: "<Google ID token from GIS>" }
 // Kept for Google Identity Services clients; the web client uses the
 // redirect flow below (GET /google -> Google -> GET /google/callback).
-router.post("/google", async (req, res) => {
+router.post("/google", authLimit, async (req, res) => {
   // ID-token verification needs only the client ID, no secret.
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
   if (!clientId)
@@ -254,7 +259,7 @@ function readCookie(req: Request, name: string): string | null {
 // GET /api/auth/google — start the OAuth redirect flow.
 // The client button links here only when NEXT_PUBLIC_GOOGLE_CLIENT_ID is set;
 // without server env this honestly bounces back to /login with an error flag.
-router.get("/google", (req, res) => {
+router.get("/google", authLimit, (req, res) => {
   const config = googleConfig();
   const clientUrl = (process.env.CLIENT_URL || "http://localhost:3100")
     .split(",")[0]
@@ -286,7 +291,7 @@ router.get("/google", (req, res) => {
 // (client secret never leaves the server), verify the ID token, then send
 // the browser to the client with our JWT in the URL fragment (#token=...),
 // which is never sent to servers or written to access logs.
-router.get("/google/callback", async (req, res) => {
+router.get("/google/callback", authLimit, async (req, res) => {
   const config = googleConfig();
   const clientUrl = config
     ? config.clientUrl

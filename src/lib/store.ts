@@ -1,12 +1,113 @@
 import crypto from "crypto";
-import { Order } from "../data/products";
+import { Order, PRODUCTS, Product } from "../data/products";
 import { getDb } from "./mongodb";
+import { Pagination, paginationMeta, PaginationMeta } from "./pagination";
 // In-memory fallback store (preview). Uses MongoDB when MONGODB_URI is set.
+// F7: when a database is expected but unreachable getDb() throws — this
+// store never silently falls back to memory (see lib/mongodb.ts).
 const mem: Order[] = [];
 const processedKeys = new Set<string>();
+
+// ── F5 stock reservation ────────────────────────────────────────────────────
+// Order creation atomically checks + reduces stock for every item, or
+// reserves nothing. Mongo: conditional findOneAndUpdate({stock: {$gte: qty}})
+// per item with rollback of earlier items on failure — two buyers racing for
+// the last unit cannot both succeed, even across server instances.
+// In-memory: a mutex serialises order creation and the check+decrement is
+// synchronous inside it. Seed products not yet in Mongo are materialised
+// into the products collection on first reservation so their stock becomes
+// durable and atomic too.
+export class InsufficientStockError extends Error {
+  status = 409;
+  code = "INSUFFICIENT_STOCK";
+  constructor(
+    public productId: string,
+    public title: string,
+    public available: number,
+    public requested: number,
+  ) {
+    super(
+      available > 0
+        ? `Only ${available} left in stock for ${title}`
+        : `${title} is out of stock`,
+    );
+    this.name = "InsufficientStockError";
+  }
+}
+
+type OrderItem = Order["items"][number];
+
+let orderLock: Promise<unknown> = Promise.resolve();
+function withOrderLock<T>(fn: () => Promise<T> | T): Promise<T> {
+  const run = orderLock.then(fn, fn);
+  orderLock = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/** In-memory reserve: validate all lines first, then decrement all. */
+function reserveStockMem(items: OrderItem[]): void {
+  for (const item of items) {
+    const product = memProducts.find((x) => x.id === item.id);
+    if (!product || product.stock < item.qty)
+      throw new InsufficientStockError(item.id, item.title, product?.stock ?? 0, item.qty);
+  }
+  for (const item of items) memProducts.find((x) => x.id === item.id)!.stock -= item.qty;
+}
+
+function restoreStockMem(items: OrderItem[]): void {
+  for (const item of items) {
+    const product = memProducts.find((x) => x.id === item.id);
+    if (product) product.stock += item.qty;
+  }
+}
+
+async function reserveOneMongo(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, item: OrderItem) {
+  const col = db.collection("products");
+  const dec = () =>
+    col.findOneAndUpdate(
+      { id: item.id, deleted: { $ne: true }, stock: { $gte: item.qty } },
+      { $inc: { stock: -item.qty } },
+      { returnDocument: "after" },
+    );
+  if (await dec()) return;
+  const row: any = await col.findOne({ id: item.id });
+  if (row) throw new InsufficientStockError(item.id, item.title, row.deleted ? 0 : row.stock ?? 0, item.qty);
+  // Seed product with no Mongo row yet: materialise it with stock reduced.
+  const seed = PRODUCTS.find((x) => x.id === item.id);
+  if (!seed || seed.stock < item.qty)
+    throw new InsufficientStockError(item.id, item.title, seed?.stock ?? 0, item.qty);
+  try {
+    await col.insertOne({ ...normalizeProduct(seed), stock: seed.stock - item.qty });
+  } catch (err: any) {
+    // Another instance materialised it first — take the atomic path.
+    if (err?.code === 11000 && (await dec())) return;
+    if (err?.code === 11000) {
+      const again: any = await col.findOne({ id: item.id });
+      throw new InsufficientStockError(item.id, item.title, again?.stock ?? 0, item.qty);
+    }
+    throw err;
+  }
+}
+
+async function restoreStockMongo(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  items: OrderItem[],
+) {
+  for (const item of items)
+    await db
+      .collection("products")
+      .updateOne({ id: item.id, deleted: { $ne: true } }, { $inc: { stock: item.qty } })
+      .catch((err) => console.error("Stock restore failed:", item.id, err?.message || err));
+}
+
 /**
- * Insert a NEW order only (S6). Never upserts/overwrites an existing order:
- * a duplicate orderNumber or idempotencyKey returns the existing order.
+ * Insert a NEW order only (S6), reserving stock first (F5). Never
+ * upserts/overwrites an existing order: a duplicate orderNumber or
+ * idempotencyKey returns the existing order and reserves nothing.
+ * Throws InsufficientStockError (409) when any item cannot be fulfilled.
  */
 export async function createOrderServer(
   order: Order,
@@ -14,23 +115,40 @@ export async function createOrderServer(
   const existing = await findOrderByIdempotencyKey(order.idempotencyKey);
   if (existing) return { order: existing as Order, duplicate: true };
   const db = await getDb();
-  if (db) {
-    try {
-      await db.collection("orders").insertOne({ ...order });
-    } catch (err: any) {
-      // Unique index race (orderNumber/idempotencyKey): return the winner.
-      if (err?.code === 11000) {
-        const winner =
-          (await findOrderByIdempotencyKey(order.idempotencyKey)) ||
-          (await getOrderServer(order.orderNumber));
-        if (winner) return { order: winner as Order, duplicate: true };
-      }
-      throw err;
+  if (!db) {
+    return withOrderLock(() => {
+      const dup =
+        mem.find((o) => o.idempotencyKey === order.idempotencyKey) ||
+        mem.find((o) => o.orderNumber === order.orderNumber);
+      if (dup) return { order: dup, duplicate: true };
+      reserveStockMem(order.items); // throws before anything is saved
+      order.stockReserved = true;
+      mem.unshift(order);
+      return { order, duplicate: false };
+    });
+  }
+  const reserved: OrderItem[] = [];
+  try {
+    for (const item of order.items) {
+      await reserveOneMongo(db, item);
+      reserved.push(item);
     }
-  } else {
-    if (mem.some((o) => o.orderNumber === order.orderNumber))
-      return { order: mem.find((o) => o.orderNumber === order.orderNumber)!, duplicate: true };
-    mem.unshift(order);
+  } catch (err) {
+    await restoreStockMongo(db, reserved); // roll back partial reservation
+    throw err;
+  }
+  order.stockReserved = true;
+  try {
+    await db.collection("orders").insertOne({ ...order });
+  } catch (err: any) {
+    await restoreStockMongo(db, reserved);
+    if (err?.code === 11000) {
+      const winner =
+        (await findOrderByIdempotencyKey(order.idempotencyKey)) ||
+        (await getOrderServer(order.orderNumber));
+      if (winner) return { order: winner as Order, duplicate: true };
+    }
+    throw err;
   }
   return { order, duplicate: false };
 }
@@ -38,7 +156,11 @@ export async function createOrderServer(
 export async function findOrderByIdempotencyKey(key?: string) {
   if (!key) return null;
   const db = await getDb();
-  if (db) return db.collection("orders").findOne({ idempotencyKey: key });
+  if (db) {
+    const row: any = await db.collection("orders").findOne({ idempotencyKey: key });
+    if (row) delete row._id;
+    return row;
+  }
   return mem.find((o) => o.idempotencyKey === key) || null;
 }
 
@@ -47,39 +169,159 @@ export async function markOrderPaidServer(orderNumber: string): Promise<boolean>
   const patch = { paymentStatus: "PAID", orderStatus: "CONFIRMED" };
   const db = await getDb();
   if (db) {
+    // Never resurrect a cancelled order via a late payment webhook.
     const r = await db
       .collection("orders")
-      .updateOne({ orderNumber, paymentStatus: { $ne: "PAID" } }, { $set: patch });
+      .updateOne(
+        { orderNumber, paymentStatus: { $ne: "PAID" }, orderStatus: { $ne: "CANCELLED" } },
+        { $set: patch },
+      );
     return r.matchedCount > 0;
   }
   const order = mem.find((o) => o.orderNumber === orderNumber);
-  if (!order || order.paymentStatus === "PAID") return false;
+  if (!order || order.paymentStatus === "PAID" || order.orderStatus === "CANCELLED") return false;
   Object.assign(order, patch);
   return true;
 }
 export async function getOrderServer(orderNumber: string) {
   const db = await getDb();
-  if (db) return db.collection("orders").findOne({ orderNumber });
+  if (db) {
+    const row: any = await db.collection("orders").findOne({ orderNumber });
+    if (row) delete row._id;
+    return row;
+  }
   return mem.find((o) => o.orderNumber === orderNumber) || null;
 }
-export async function listOrdersServer() {
-  const db = await getDb();
-  if (db) return db.collection("orders").find({}).sort({ createdAt: -1 }).limit(100).toArray();
-  return mem;
+
+export interface OrderPage {
+  orders: Order[];
+  pagination: PaginationMeta;
 }
+
+/**
+ * F8: paginated order list with a real total (no more silent 100 cap).
+ * Optionally scoped to one owner (F2 "my orders") and/or one status.
+ */
+export async function listOrdersServer(
+  page: Pagination,
+  filter: { userId?: string; orderStatus?: string } = {},
+): Promise<OrderPage> {
+  const db = await getDb();
+  if (db) {
+    const query: Record<string, unknown> = {};
+    if (filter.userId) query.userId = filter.userId;
+    if (filter.orderStatus) query.orderStatus = filter.orderStatus;
+    const col = db.collection("orders");
+    const [total, rows] = await Promise.all([
+      col.countDocuments(query),
+      col.find(query).sort({ createdAt: -1 }).skip(page.skip).limit(page.limit).toArray(),
+    ]);
+    return {
+      orders: rows.map(({ _id, ...x }: any) => x) as Order[],
+      pagination: paginationMeta(page, total),
+    };
+  }
+  const all = mem
+    .filter((o) => !filter.userId || o.userId === filter.userId)
+    .filter((o) => !filter.orderStatus || o.orderStatus === filter.orderStatus)
+    .slice()
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return {
+    orders: all.slice(page.skip, page.skip + page.limit),
+    pagination: paginationMeta(page, all.length),
+  };
+}
+
+/**
+ * Every order, newest first, for aggregates (analytics / seller stats).
+ * Streams the Mongo cursor in batches — totals stay correct past 100
+ * orders instead of silently truncating (F8).
+ */
+export async function listAllOrdersServer(): Promise<Order[]> {
+  const db = await getDb();
+  if (!db)
+    return mem.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const orders: Order[] = [];
+  const cursor = db.collection("orders").find({}).sort({ createdAt: -1 }).batchSize(500);
+  for await (const row of cursor) {
+    const { _id, ...order } = row as any;
+    orders.push(order as Order);
+  }
+  return orders;
+}
+
+/**
+ * Change order/payment status. F5: transitioning to CANCELLED restores the
+ * reserved stock exactly once (claimed atomically via stockRestored);
+ * cancelling an already-cancelled order is a no-op for stock. Moving a
+ * cancelled order back to a live status re-reserves stock and can throw
+ * InsufficientStockError. Legacy orders without stockReserved never
+ * restore (their stock was never reduced).
+ */
 export async function updateOrderStatusServer(
   orderNumber: string,
   patch: { orderStatus?: string; paymentStatus?: string },
 ) {
   const db = await getDb();
-  if (db) {
-    const r = await db.collection("orders").updateOne({ orderNumber }, { $set: patch });
-    return r.matchedCount > 0 ? db.collection("orders").findOne({ orderNumber }) : null;
+  if (!db) {
+    return withOrderLock(() => {
+      const order = mem.find((o) => o.orderNumber === orderNumber);
+      if (!order) return null;
+      const cancelling = patch.orderStatus === "CANCELLED" && order.orderStatus !== "CANCELLED";
+      const uncancelling =
+        patch.orderStatus !== undefined &&
+        patch.orderStatus !== "CANCELLED" &&
+        order.orderStatus === "CANCELLED";
+      if (uncancelling && order.stockReserved && order.stockRestored) {
+        reserveStockMem(order.items); // throws → status stays CANCELLED
+        order.stockRestored = false;
+      }
+      Object.assign(order, patch);
+      if (cancelling && order.stockReserved && !order.stockRestored) {
+        order.stockRestored = true;
+        restoreStockMem(order.items);
+      }
+      return order;
+    });
   }
-  const order = mem.find((o) => o.orderNumber === orderNumber);
-  if (!order) return null;
-  Object.assign(order, patch);
-  return order;
+  const col = db.collection("orders");
+  const current: any = await col.findOne({ orderNumber });
+  if (!current) return null;
+  const cancelling = patch.orderStatus === "CANCELLED" && current.orderStatus !== "CANCELLED";
+  const uncancelling =
+    patch.orderStatus !== undefined &&
+    patch.orderStatus !== "CANCELLED" &&
+    current.orderStatus === "CANCELLED";
+  if (cancelling && current.stockReserved && !current.stockRestored) {
+    // Atomic claim: only the caller that flips stockRestored restores.
+    const claimed = await col.findOneAndUpdate(
+      { orderNumber, stockReserved: true, stockRestored: { $ne: true }, orderStatus: { $ne: "CANCELLED" } },
+      { $set: { ...patch, stockRestored: true } },
+      { returnDocument: "after" },
+    );
+    if (claimed) {
+      await restoreStockMongo(db, current.items || []);
+      const { _id, ...order } = claimed as any;
+      return order;
+    }
+    // Lost the race — another cancel already restored; fall through.
+  }
+  if (uncancelling && current.stockReserved && current.stockRestored) {
+    const reserved: OrderItem[] = [];
+    try {
+      for (const item of current.items || []) {
+        await reserveOneMongo(db, item);
+        reserved.push(item);
+      }
+    } catch (err) {
+      await restoreStockMongo(db, reserved);
+      throw err;
+    }
+    await col.updateOne({ orderNumber }, { $set: { ...patch, stockRestored: false } });
+    return getOrderServer(orderNumber);
+  }
+  await col.updateOne({ orderNumber }, { $set: patch });
+  return getOrderServer(orderNumber);
 }
 export function claimIdempotency(key: string) {
   if (processedKeys.has(key)) return false;
@@ -88,7 +330,6 @@ export function claimIdempotency(key: string) {
 }
 
 // ---- Products (seed/in-memory, MongoDB when MONGODB_URI is set) ----
-import { PRODUCTS, Product } from "../data/products";
 let memProducts: Product[] = [...PRODUCTS];
 
 export const OFFICIAL_SELLER_ID = "chahida-official";
@@ -217,15 +458,15 @@ export const DEMO_ADMIN_EMAIL = process.env.SEED_ADMIN_EMAIL || "admin@chahida.l
 // must be removed/rotated by hand — code never deletes data.
 export async function ensureSeedAdmin() {
   if (seedDone) return;
-  seedDone = true;
   let email = DEMO_ADMIN_EMAIL;
   let password = process.env.SEED_ADMIN_PASSWORD || "Admin1234";
   if (isProduction()) {
     email = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase() || "";
     password = process.env.SEED_ADMIN_PASSWORD || "";
-    if (!email || password.length < 12 || password === "Admin1234") return;
+    if (!email || password.length < 12 || password === "Admin1234") { seedDone = true; return; }
   }
   const existing = await findUserByEmail(email);
+  seedDone = true; // set only after the DB answered, so a F7 outage can retry
   if (existing) return;
   await createUser({
     id: "user-admin-demo",

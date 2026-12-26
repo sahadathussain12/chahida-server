@@ -11,6 +11,7 @@ import {
 } from "../lib/store";
 import { cacheGet, cacheSet, cacheClear } from "../lib/cache";
 import { requireSellerOrAdmin } from "./auth";
+import { paginate, parsePagination } from "../lib/pagination";
 import { badRequest, cleanInt, cleanNumber, cleanString, cleanUrl } from "../middleware/validate";
 
 // Products — list is public + cached (5000 shoppers, one DB read per minute).
@@ -26,11 +27,19 @@ router.get("/", async (req, res) => {
   const cached = cacheGet<Product[]>(key);
   res.setHeader("Cache-Control", "public, max-age=60, s-maxage=60, stale-while-revalidate=120");
   res.setHeader("X-Cache", cached ? "HIT" : "MISS");
-  if (cached) return res.json({ products: cached, categories: CATEGORIES });
-
-  const products = await listProducts(category);
-  cacheSet(key, products);
-  res.json({ products, categories: CATEGORIES });
+  // F1: listProducts merges Mongo rows (seller/admin products, edits,
+  // tombstones, live stock) over the seed catalog — the API always serves
+  // DB/seller products, never seed-only data.
+  const all = cached ?? (await listProducts(category));
+  if (!cached) cacheSet(key, all);
+  // F8: ?page=&limit= paginates; without them the full list is returned
+  // (existing clients), always with the real total.
+  if (req.query.page !== undefined || req.query.limit !== undefined) {
+    const page = parsePagination(req.query as Record<string, unknown>, 20, 100);
+    const { items, pagination } = paginate(all, page);
+    return res.json({ products: items, categories: CATEGORIES, pagination, total: pagination.total });
+  }
+  res.json({ products: all, categories: CATEGORIES, total: all.length });
 });
 
 /** Validate a product body. Returns clean fields or an error message. */
