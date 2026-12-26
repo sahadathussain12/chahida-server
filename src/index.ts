@@ -15,9 +15,11 @@ import analytics from "./routes/analytics";
 import reviews from "./routes/reviews";
 import payments from "./routes/payments";
 import { securityHeaders, requestLogger, notFound, errorHandler } from "./middleware/security";
+import { assertProductionConfig } from "./lib/auth";
 import { globalLimit, authLimit, agentLimit, ttsLimit } from "./middleware/rate-limit";
 
 // Chahida Server — Express + TypeScript API for chahida-client.
+assertProductionConfig(); // S3: refuse to start in production without a real JWT_SECRET
 const app = express();
 const PORT = Number(process.env.PORT || 5000);
 const startedAt = Date.now();

@@ -51,7 +51,7 @@ npm run dev
   roles `CUSTOMER` / `SELLER` / `ADMIN`)
 
 ## Demo admin (demo only)
-- Email: `admin@chahida.local` · Password: `Admin1234`
+- Email: `admin@chahida.local` · Password: `Admin1234` (local/dev demo only — never seeded in production)
 - Seeded automatically for preview. **Change or remove before real launch**
   (override with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` in `.env`).
 - Nobody can self-register as ADMIN; register role is CUSTOMER or SELLER only.

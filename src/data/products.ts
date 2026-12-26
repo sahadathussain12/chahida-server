@@ -424,6 +424,7 @@ export type Order = {
   paymentStatus: string;
   orderStatus: string;
   transactionId?: string;
+  userId?: string; // set by server when checkout was logged in
   idempotencyKey: string;
   createdAt: string;
 };

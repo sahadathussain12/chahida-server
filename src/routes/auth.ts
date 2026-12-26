@@ -25,17 +25,28 @@ declare global {
   }
 }
 
-// Middleware for future protected routes (seller/admin sections).
-export function requireAuth(req: Request, res: Response, next: NextFunction) {
+// Protected routes. The token is checked against the stored user so a
+// bumped tokenVersion (S7 Google linking) or a role change takes effect
+// immediately instead of waiting for the 7-day token expiry.
+export async function requireAuth(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   const payload = token ? verifyToken(token) : null;
   if (!payload) return res.status(401).json({ error: "Login required" });
-  req.userId = payload.sub;
-  req.userName = payload.name;
-  req.userEmail = payload.email;
-  req.userRole = payload.role;
+  const user = await findUserById(payload.sub).catch(() => null);
+  if (!user || (payload.tv ?? 0) !== (user.tokenVersion ?? 0))
+    return res.status(401).json({ error: "Session expired, please login again" });
+  req.userId = user.id;
+  req.userName = user.name;
+  req.userEmail = user.email;
+  req.userRole = user.role;
   next();
+}
+
+/** Like requireAuth, but guests pass. A present-but-invalid token is rejected. */
+export async function optionalAuth(req: Request, res: Response, next: NextFunction) {
+  if (!req.headers.authorization) return next();
+  return requireAuth(req, res, next);
 }
 
 // Admin-only guard for coupon/zone/order management routes.
@@ -80,6 +91,8 @@ router.post("/register", async (req, res) => {
     phone: phone || undefined,
     passwordHash: hashPassword(password),
     role: safeRole,
+    emailVerified: false, // signup does not prove email ownership (S7)
+    tokenVersion: 0,
     createdAt: new Date().toISOString(),
   });
   return res.status(201).json({ token: signToken(user), user: publicUser(user) });
@@ -177,7 +190,7 @@ async function verifyGoogleIdToken(
 // Find/link/create the Chahida user for a verified Google profile.
 // New Google users always start as CUSTOMER; an existing account with the
 // same verified email is linked and keeps its role (a seller stays a seller).
-async function loginWithGoogleProfile(info: GoogleTokenInfo) {
+export async function loginWithGoogleProfile(info: GoogleTokenInfo) {
   await ensureSeedAdmin();
   let user = await findUserByGoogleId(info.sub!);
   if (!user) {
@@ -194,6 +207,8 @@ async function loginWithGoogleProfile(info: GoogleTokenInfo) {
       passwordHash: hashPassword(crypto.randomBytes(32).toString("hex")),
       googleId: info.sub,
       role: "CUSTOMER",
+      emailVerified: true,
+      tokenVersion: 0,
       createdAt: new Date().toISOString(),
     });
   }
@@ -220,6 +235,8 @@ router.post("/google", async (req, res) => {
   if (!info) return res.status(401).json({ error: "Invalid Google credential" });
 
   const user = await loginWithGoogleProfile(info);
+  if (!user)
+    return res.status(409).json({ error: "This email is linked to a different Google account" });
   return res.json({ token: signToken(user), user: publicUser(user) });
 });
 
@@ -313,6 +330,7 @@ router.get("/google/callback", async (req, res) => {
   if (!info) return fail("google_failed");
 
   const user = await loginWithGoogleProfile(info);
+  if (!user) return fail("google_failed");
   return res.redirect(
     `${config.clientUrl}/auth/callback#token=${encodeURIComponent(signToken(user))}`,
   );

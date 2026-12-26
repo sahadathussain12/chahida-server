@@ -1,13 +1,22 @@
 import { Router } from "express";
-import { Order } from "../data/products";
-import { saveOrderServer, listOrdersServer, updateOrderStatusServer, createNotification } from "../lib/store";
+import crypto from "crypto";
+import { Order, priceOf } from "../data/products";
+import { deliveryCharge, validateCoupon } from "../data/commerce";
+import {
+  createOrderServer,
+  findCoupon,
+  getProductById,
+  listOrdersServer,
+  listZones,
+  updateOrderStatusServer,
+  createNotification,
+} from "../lib/store";
 import { dispatchAutomation, getSyncLogs } from "../lib/automation";
-import { requireAdmin } from "./auth";
+import { optionalAuth, requireAdmin } from "./auth";
 import {
   badRequest,
   cleanEmail,
   cleanInt,
-  cleanNumber,
   cleanPhone,
   cleanString,
 } from "../middleware/validate";
@@ -41,78 +50,101 @@ router.get("/", requireAdmin, async (_req, res) => {
   res.json({ orders: await listOrdersServer(), syncLogs: getSyncLogs() });
 });
 
-router.post("/", async (req, res) => {
+// POST /api/orders — S2/S6: the client sends only product IDs + quantities,
+// coupon code and zone ID. Prices, discount, delivery fee, total and the
+// order number are all computed/generated on the server from stored data;
+// any price/total/orderNumber in the request body is ignored.
+router.post("/", optionalAuth, async (req, res) => {
   const body = req.body || {};
-  const orderNumber = cleanString(body.orderNumber, 3, 64);
   const customerName = cleanString(body.customerName, 2, 100);
   const customerPhone = cleanPhone(body.customerPhone);
   const deliveryAddress = cleanString(body.deliveryAddress, 5, 500);
-  const totalAmount = cleanNumber(body.totalAmount, 0, 100_000_000);
-  const shippingFee = cleanNumber(body.shippingFee ?? 0, 0, 100_000);
   const paymentMethod = cleanString(body.paymentMethod, 2, 20)?.toUpperCase();
+  const idempotencyKey =
+    cleanString(body.idempotencyKey, 8, 128) || `srv-${crypto.randomUUID()}`;
 
-  if (!orderNumber) return badRequest(res, "Invalid order number");
   if (!customerName) return badRequest(res, "Customer name is required (2-100 characters)");
   if (!customerPhone) return badRequest(res, "Valid Bangladeshi mobile number is required");
   if (!deliveryAddress) return badRequest(res, "Delivery address is required");
-  if (totalAmount === null || shippingFee === null) return badRequest(res, "Invalid amount");
   if (!paymentMethod || !PAYMENT_METHODS.has(paymentMethod))
     return badRequest(res, "Unknown payment method");
   if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 50)
     return badRequest(res, "Order must have 1-50 items");
 
-  const items: Order["items"] = [];
+  // Merge duplicate product lines, then price from stored products only.
+  const qtyById = new Map<string, number>();
   for (const raw of body.items) {
     const id = cleanString(raw?.id, 1, 100);
-    const title = cleanString(raw?.title, 1, 200);
     const qty = cleanInt(raw?.qty, 1, 100);
-    const price = cleanNumber(raw?.price, 0, 10_000_000);
-    const warrantyMonths = cleanInt(raw?.warrantyMonths ?? 0, 0, 120);
-    if (!id || !title || qty === null || price === null || warrantyMonths === null)
-      return badRequest(res, "Invalid order item");
-    items.push({ id, title, qty, price, warrantyMonths });
+    if (!id || qty === null) return badRequest(res, "Invalid order item");
+    qtyById.set(id, (qtyById.get(id) || 0) + qty);
+  }
+  const items: Order["items"] = [];
+  let subtotal = 0;
+  for (const [id, qty] of qtyById) {
+    const product = await getProductById(id);
+    if (!product) return badRequest(res, `Unknown product: ${id}`);
+    const price = priceOf(product);
+    items.push({ id, title: product.title, qty, price, warrantyMonths: product.warrantyMonths });
+    subtotal += price * qty;
   }
 
   const customerEmail = body.customerEmail ? cleanEmail(body.customerEmail) : "";
   if (body.customerEmail && !customerEmail) return badRequest(res, "Invalid email");
-  const discountAmount = cleanNumber(body.discountAmount ?? 0, 0, 100_000_000);
-  if (discountAmount === null) return badRequest(res, "Invalid discount");
 
-  // Server decides the starting status — a client can never send
-  // paymentStatus:"PAID" and mark its own order paid. Payment is confirmed
-  // only by the gateway webhook (or admin).
+  // Coupon: validated against stored coupons; an invalid code rejects the
+  // order instead of silently charging full price or trusting a discount.
+  let discountAmount = 0;
+  let freeDelivery = false;
+  const couponCode = cleanString(body.couponCode, 1, 40)?.toUpperCase() || undefined;
+  if (couponCode) {
+    const result = validateCoupon(await findCoupon(couponCode), subtotal);
+    if (!result.valid) return badRequest(res, result.error);
+    discountAmount = result.discount;
+    freeDelivery = result.freeDelivery;
+  }
+
+  const zoneId = cleanString(body.zone, 1, 100);
+  const zone = (await listZones()).find((z) => z.id === zoneId);
+  if (!zone) return badRequest(res, "Unknown delivery zone");
+  const shippingFee = freeDelivery ? 0 : deliveryCharge(zone, subtotal);
+  const totalAmount = Math.round((subtotal - discountAmount + shippingFee) * 100) / 100;
+
   const order: Order = {
-    orderNumber,
+    // S6: server-generated, unguessable enough, never client-chosen.
+    orderNumber: `CHD-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
     customerName,
     customerPhone,
     customerEmail: customerEmail || "",
     items,
     totalAmount,
     shippingFee,
-    couponCode: cleanString(body.couponCode, 1, 40)?.toUpperCase() || undefined,
-    discountAmount,
-    zone: cleanString(body.zone, 1, 100) || "",
+    couponCode,
+    discountAmount: discountAmount || undefined,
+    zone: zone.id,
     deliveryAddress,
     paymentMethod,
     paymentStatus: "UNPAID",
     orderStatus: "PENDING",
-    idempotencyKey: cleanString(body.idempotencyKey, 1, 128) || orderNumber,
+    userId: req.userId,
+    idempotencyKey,
     createdAt: new Date().toISOString(),
   };
-  await saveOrderServer(order);
-  createNotification("New order 🛒", `${order.orderNumber} — ৳${order.totalAmount}`).catch(() => {});
-  // Fire-and-forget CRM/automation sync (n8n, Zapier, Airtable).
-  dispatchAutomation("order.created", {
-    OrderNumber: order.orderNumber,
-    CustomerName: order.customerName,
-    CustomerPhone: order.customerPhone,
-    CustomerEmail: order.customerEmail,
-    TotalAmount: order.totalAmount,
-    PaymentMethod: order.paymentMethod,
-    PaymentStatus: order.paymentStatus,
-    OrderStatus: order.orderStatus,
-  }).catch(() => {});
-  res.status(201).json({ ok: true, orderNumber: order.orderNumber });
+  const { order: saved, duplicate } = await createOrderServer(order);
+  if (!duplicate) {
+    createNotification("New order 🛒", `${saved.orderNumber} — ৳${saved.totalAmount}`).catch(() => {});
+    dispatchAutomation("order.created", {
+      OrderNumber: saved.orderNumber,
+      CustomerName: saved.customerName,
+      CustomerPhone: saved.customerPhone,
+      CustomerEmail: saved.customerEmail,
+      TotalAmount: saved.totalAmount,
+      PaymentMethod: saved.paymentMethod,
+      PaymentStatus: saved.paymentStatus,
+      OrderStatus: saved.orderStatus,
+    }).catch(() => {});
+  }
+  res.status(duplicate ? 200 : 201).json({ ok: true, duplicate, order: saved, orderNumber: saved.orderNumber });
 });
 
 // PATCH /api/orders/:orderNumber/status (admin) { orderStatus?, paymentStatus? }

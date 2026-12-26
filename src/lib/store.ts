@@ -1,16 +1,61 @@
+import crypto from "crypto";
 import { Order } from "../data/products";
 import { getDb } from "./mongodb";
 // In-memory fallback store (preview). Uses MongoDB when MONGODB_URI is set.
 const mem: Order[] = [];
 const processedKeys = new Set<string>();
-export async function saveOrderServer(order: Order) {
+/**
+ * Insert a NEW order only (S6). Never upserts/overwrites an existing order:
+ * a duplicate orderNumber or idempotencyKey returns the existing order.
+ */
+export async function createOrderServer(
+  order: Order,
+): Promise<{ order: Order; duplicate: boolean }> {
+  const existing = await findOrderByIdempotencyKey(order.idempotencyKey);
+  if (existing) return { order: existing as Order, duplicate: true };
   const db = await getDb();
-  if (db)
-    await db
+  if (db) {
+    try {
+      await db.collection("orders").insertOne({ ...order });
+    } catch (err: any) {
+      // Unique index race (orderNumber/idempotencyKey): return the winner.
+      if (err?.code === 11000) {
+        const winner =
+          (await findOrderByIdempotencyKey(order.idempotencyKey)) ||
+          (await getOrderServer(order.orderNumber));
+        if (winner) return { order: winner as Order, duplicate: true };
+      }
+      throw err;
+    }
+  } else {
+    if (mem.some((o) => o.orderNumber === order.orderNumber))
+      return { order: mem.find((o) => o.orderNumber === order.orderNumber)!, duplicate: true };
+    mem.unshift(order);
+  }
+  return { order, duplicate: false };
+}
+
+export async function findOrderByIdempotencyKey(key?: string) {
+  if (!key) return null;
+  const db = await getDb();
+  if (db) return db.collection("orders").findOne({ idempotencyKey: key });
+  return mem.find((o) => o.idempotencyKey === key) || null;
+}
+
+/** Mark PAID exactly once; returns false when already paid (no re-notify). */
+export async function markOrderPaidServer(orderNumber: string): Promise<boolean> {
+  const patch = { paymentStatus: "PAID", orderStatus: "CONFIRMED" };
+  const db = await getDb();
+  if (db) {
+    const r = await db
       .collection("orders")
-      .updateOne({ orderNumber: order.orderNumber }, { $set: order }, { upsert: true });
-  else if (!mem.find((o) => o.orderNumber === order.orderNumber)) mem.unshift(order);
-  return order;
+      .updateOne({ orderNumber, paymentStatus: { $ne: "PAID" } }, { $set: patch });
+    return r.matchedCount > 0;
+  }
+  const order = mem.find((o) => o.orderNumber === orderNumber);
+  if (!order || order.paymentStatus === "PAID") return false;
+  Object.assign(order, patch);
+  return true;
 }
 export async function getOrderServer(orderNumber: string) {
   const db = await getDb();
@@ -158,27 +203,38 @@ export async function deleteProduct(id: string) {
 }
 
 // ---- Users (auth) — seed/in-memory, MongoDB "users" when MONGODB_URI is set ----
-import { User, hashPassword } from "./auth";
+import { User, hashPassword, isProduction } from "./auth";
 
 const memUsers: User[] = [];
 let seedDone = false;
 
 export const DEMO_ADMIN_EMAIL = process.env.SEED_ADMIN_EMAIL || "admin@chahida.local";
-const DEMO_ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD || "Admin1234";
 
-// Demo admin so Sahadat can log in and see the ADMIN role.
-// DEMO ONLY — change/remove before real launch (see README).
+// Demo admin so Sahadat can log in locally and see the ADMIN role.
+// S3: in production there is NO default admin. An admin is seeded there only
+// when SEED_ADMIN_EMAIL + a strong SEED_ADMIN_PASSWORD are set explicitly in
+// env (never the demo password). Existing demo admins in a production DB
+// must be removed/rotated by hand — code never deletes data.
 export async function ensureSeedAdmin() {
   if (seedDone) return;
   seedDone = true;
-  const existing = await findUserByEmail(DEMO_ADMIN_EMAIL);
+  let email = DEMO_ADMIN_EMAIL;
+  let password = process.env.SEED_ADMIN_PASSWORD || "Admin1234";
+  if (isProduction()) {
+    email = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase() || "";
+    password = process.env.SEED_ADMIN_PASSWORD || "";
+    if (!email || password.length < 12 || password === "Admin1234") return;
+  }
+  const existing = await findUserByEmail(email);
   if (existing) return;
   await createUser({
     id: "user-admin-demo",
     name: "Chahida Admin (Demo)",
-    email: DEMO_ADMIN_EMAIL,
-    passwordHash: hashPassword(DEMO_ADMIN_PASSWORD),
+    email,
+    passwordHash: hashPassword(password),
     role: "ADMIN",
+    emailVerified: true,
+    tokenVersion: 0,
     createdAt: new Date().toISOString(),
   });
 }
@@ -202,17 +258,34 @@ export async function findUserByGoogleId(googleId: string): Promise<User | null>
   return memUsers.find((u) => u.googleId === googleId) || null;
 }
 
-/** Link a Google identity to an existing email/password account, preserving role. */
-export async function linkGoogleId(userId: string, googleId: string): Promise<User | null> {
+export async function updateUser(userId: string, patch: Partial<User>): Promise<User | null> {
   const db = await getDb();
   if (db) {
-    await db.collection("users").updateOne({ id: userId }, { $set: { googleId } });
+    await db.collection("users").updateOne({ id: userId }, { $set: patch });
     return findUserById(userId);
   }
   const user = memUsers.find((u) => u.id === userId);
   if (!user) return null;
-  user.googleId = googleId;
+  Object.assign(user, patch);
   return user;
+}
+
+/**
+ * Link a Google identity to an existing account, preserving role (S7).
+ * Email/password signup never proved ownership of the email, so when Google
+ * (verified email) links to such an account, the old password and every old
+ * token are invalidated — whoever registered the email first keeps nothing.
+ */
+export async function linkGoogleId(userId: string, googleId: string): Promise<User | null> {
+  const user = await findUserById(userId);
+  if (!user) return null;
+  if (user.googleId && user.googleId !== googleId) return null; // different Google account
+  const patch: Partial<User> = { googleId, emailVerified: true };
+  if (!user.emailVerified) {
+    patch.passwordHash = hashPassword(crypto.randomBytes(32).toString("hex"));
+    patch.tokenVersion = (user.tokenVersion ?? 0) + 1;
+  }
+  return updateUser(userId, patch);
 }
 
 export async function createUser(user: User): Promise<User> {
@@ -314,22 +387,54 @@ export async function deleteZone(id: string) {
 }
 
 // ---- Notifications (in-app; MongoDB "notifications" when set) ----
-export interface AppNotification { id:string; title:string; body:string; channel:string; isRead:boolean; createdAt:string }
-let memNotifications: AppNotification[]=[{id:"welcome",title:"Welcome to Chahida 🎉",body:"Your everyday needs, at one address.",channel:"IN_APP",isRead:false,createdAt:new Date().toISOString()}];
-export async function listNotifications():Promise<AppNotification[]>{
-  const db=await getDb();
-  if(db){const rows=await db.collection("notifications").find({}).sort({createdAt:-1}).limit(50).toArray(); if(rows.length) return rows.map(({_id,...x}:any)=>x); }
-  return memNotifications;
+// S5: every notification has an owner. USER notifications go to one userId;
+// ADMIN alerts (new order, payment) are visible to admins only. Legacy rows
+// without an owner are treated as admin-only, never shown to customers.
+export interface AppNotification {
+  id: string; title: string; body: string; channel: string; isRead: boolean; createdAt: string;
+  userId?: string | null; audience?: "USER" | "ADMIN";
 }
-export async function createNotification(title:string,body:string){
-  const n:AppNotification={id:`notif-${Date.now()}`,title,body,channel:"IN_APP",isRead:false,createdAt:new Date().toISOString()};
-  const db=await getDb(); if(db) await db.collection("notifications").insertOne({...n}); else memNotifications.unshift(n);
+let memNotifications: AppNotification[] = [];
+function canSee(n: AppNotification, userId: string, isAdmin: boolean): boolean {
+  if (n.userId) return n.userId === userId;
+  return isAdmin; // admin alerts + legacy unowned rows
+}
+export async function listNotifications(userId: string, isAdmin: boolean): Promise<AppNotification[]> {
+  const db = await getDb();
+  const rows: AppNotification[] = db
+    ? (await db.collection("notifications").find({}).sort({ createdAt: -1 }).limit(200).toArray())
+        .map(({ _id, ...x }: any) => x)
+    : memNotifications;
+  return rows.filter((n) => canSee(n, userId, isAdmin)).slice(0, 50);
+}
+export async function createNotification(
+  title: string,
+  body: string,
+  owner: { userId?: string | null; audience?: "USER" | "ADMIN" } = { audience: "ADMIN" },
+) {
+  const n: AppNotification = {
+    id: `notif-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+    title, body, channel: "IN_APP", isRead: false, createdAt: new Date().toISOString(),
+    userId: owner.userId ?? null,
+    audience: owner.userId ? "USER" : owner.audience ?? "ADMIN",
+  };
+  const db = await getDb();
+  if (db) await db.collection("notifications").insertOne({ ...n });
+  else memNotifications.unshift(n);
   return n;
 }
-export async function markNotificationRead(id:string){
-  const db=await getDb();
-  if(db){const x=await db.collection("notifications").updateOne({id},{$set:{isRead:true}}); return x.matchedCount>0;}
-  const n=memNotifications.find(x=>x.id===id); if(n)n.isRead=true; return !!n;
+export async function markNotificationRead(id: string, userId: string, isAdmin: boolean) {
+  const db = await getDb();
+  if (db) {
+    const row = (await db.collection("notifications").findOne({ id })) as AppNotification | null;
+    if (!row || !canSee(row, userId, isAdmin)) return false;
+    await db.collection("notifications").updateOne({ id }, { $set: { isRead: true } });
+    return true;
+  }
+  const n = memNotifications.find((x) => x.id === id);
+  if (!n || !canSee(n, userId, isAdmin)) return false;
+  n.isRead = true;
+  return true;
 }
 export async function countUsers(){const db=await getDb(); return db?db.collection("users").countDocuments():memUsers.length;}
 
