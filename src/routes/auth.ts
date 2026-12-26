@@ -1,7 +1,14 @@
 import { Router, Request, Response, NextFunction } from "express";
 import crypto from "crypto";
 import { hashPassword, verifyPassword, signToken, verifyToken, publicUser, Role } from "../lib/auth";
-import { createUser, findUserByEmail, findUserById, ensureSeedAdmin } from "../lib/store";
+import {
+  createUser,
+  findUserByEmail,
+  findUserByGoogleId,
+  findUserById,
+  linkGoogleId,
+  ensureSeedAdmin,
+} from "../lib/store";
 import { badRequest, cleanEmail, cleanPhone, cleanString } from "../middleware/validate";
 
 const router = Router();
@@ -88,6 +95,225 @@ router.post("/login", async (req, res) => {
   if (!user || !verifyPassword(password, user.passwordHash))
     return res.status(401).json({ error: "Invalid email or password" });
   return res.json({ token: signToken(user), user: publicUser(user) });
+});
+
+interface GoogleTokenInfo {
+  aud?: string;
+  iss?: string;
+  exp?: string;
+  sub?: string;
+  email?: string;
+  email_verified?: string | boolean;
+  name?: string;
+}
+
+// Google login (env-ready). Sahadat sets these himself, never in chat:
+//   server .env : GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
+//                 GOOGLE_REDIRECT_URI (optional, default below), CLIENT_URL
+//   client env  : NEXT_PUBLIC_GOOGLE_CLIENT_ID (same client ID value)
+// Google Cloud Console (OAuth 2.0 Web client) must list:
+//   Authorized JavaScript origin : http://localhost:3100  (+ deployed client)
+//   Authorized redirect URI      : http://localhost:5000/api/auth/google/callback
+//                                  (+ deployed server URL with the same path)
+interface GoogleConfig {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  clientUrl: string;
+}
+
+function googleConfig(): GoogleConfig | null {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) return null;
+  return {
+    clientId,
+    clientSecret,
+    redirectUri:
+      process.env.GOOGLE_REDIRECT_URI?.trim() ||
+      "http://localhost:5000/api/auth/google/callback",
+    clientUrl: (process.env.CLIENT_URL || "http://localhost:3100")
+      .split(",")[0]
+      .trim()
+      .replace(/\/$/, ""),
+  };
+}
+
+// Verify a Google ID token with Google and check it was issued for THIS app
+// (audience = GOOGLE_CLIENT_ID), is unexpired, and the email is verified.
+async function verifyGoogleIdToken(
+  credential: string,
+  clientId: string,
+): Promise<GoogleTokenInfo | null> {
+  let info: GoogleTokenInfo;
+  try {
+    const verifyRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`,
+      { signal: AbortSignal.timeout(8000) },
+    );
+    if (!verifyRes.ok) return null;
+    info = (await verifyRes.json()) as GoogleTokenInfo;
+  } catch {
+    return null;
+  }
+  const email = info.email ? cleanEmail(info.email) : null;
+  const emailVerified = info.email_verified === true || info.email_verified === "true";
+  const expiresAt = Number(info.exp || 0);
+  if (
+    info.aud !== clientId ||
+    (info.iss !== "accounts.google.com" && info.iss !== "https://accounts.google.com") ||
+    !info.sub ||
+    !email ||
+    !emailVerified ||
+    !expiresAt ||
+    expiresAt * 1000 <= Date.now()
+  )
+    return null;
+  return { ...info, email };
+}
+
+// Find/link/create the Chahida user for a verified Google profile.
+// New Google users always start as CUSTOMER; an existing account with the
+// same verified email is linked and keeps its role (a seller stays a seller).
+async function loginWithGoogleProfile(info: GoogleTokenInfo) {
+  await ensureSeedAdmin();
+  let user = await findUserByGoogleId(info.sub!);
+  if (!user) {
+    const existing = await findUserByEmail(info.email!);
+    user = existing ? await linkGoogleId(existing.id, info.sub!) : null;
+  }
+  if (!user) {
+    user = await createUser({
+      id: `user-${crypto.randomUUID()}`,
+      name: cleanString(info.name, 2, 80) || info.email!.split("@")[0],
+      email: info.email!,
+      // Random unusable password: Google users log in with Google only,
+      // unless they later set a password through a future reset flow.
+      passwordHash: hashPassword(crypto.randomBytes(32).toString("hex")),
+      googleId: info.sub,
+      role: "CUSTOMER",
+      createdAt: new Date().toISOString(),
+    });
+  }
+  return user;
+}
+
+// POST /api/auth/google  { credential: "<Google ID token from GIS>" }
+// Kept for Google Identity Services clients; the web client uses the
+// redirect flow below (GET /google -> Google -> GET /google/callback).
+router.post("/google", async (req, res) => {
+  // ID-token verification needs only the client ID, no secret.
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  if (!clientId)
+    return res.status(503).json({
+      error:
+        "Google login এখনো setup হয়নি / Google login is not configured yet. Set GOOGLE_CLIENT_ID on the server and NEXT_PUBLIC_GOOGLE_CLIENT_ID on the client.",
+    });
+  const config = { clientId };
+
+  const credential = cleanString(req.body?.credential, 20, 4096);
+  if (!credential) return badRequest(res, "Google credential is required");
+
+  const info = await verifyGoogleIdToken(credential, config.clientId);
+  if (!info) return res.status(401).json({ error: "Invalid Google credential" });
+
+  const user = await loginWithGoogleProfile(info);
+  return res.json({ token: signToken(user), user: publicUser(user) });
+});
+
+const STATE_COOKIE = "chahida_oauth_state";
+
+function readCookie(req: Request, name: string): string | null {
+  const header = req.headers.cookie || "";
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return null;
+}
+
+// GET /api/auth/google — start the OAuth redirect flow.
+// The client button links here only when NEXT_PUBLIC_GOOGLE_CLIENT_ID is set;
+// without server env this honestly bounces back to /login with an error flag.
+router.get("/google", (req, res) => {
+  const config = googleConfig();
+  const clientUrl = (process.env.CLIENT_URL || "http://localhost:3100")
+    .split(",")[0]
+    .trim()
+    .replace(/\/$/, "");
+  if (!config) return res.redirect(`${clientUrl}/login?error=google_not_configured`);
+
+  const state = crypto.randomBytes(24).toString("hex");
+  res.cookie(STATE_COOKIE, state, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: config.redirectUri.startsWith("https://"),
+    path: "/api/auth",
+    maxAge: 10 * 60 * 1000,
+  });
+  const params = new URLSearchParams({
+    client_id: config.clientId,
+    redirect_uri: config.redirectUri,
+    response_type: "code",
+    scope: "openid email profile",
+    state,
+    prompt: "select_account",
+  });
+  return res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
+});
+
+// GET /api/auth/google/callback?code=...&state=...
+// Google redirects here after consent. Exchange the code server-side
+// (client secret never leaves the server), verify the ID token, then send
+// the browser to the client with our JWT in the URL fragment (#token=...),
+// which is never sent to servers or written to access logs.
+router.get("/google/callback", async (req, res) => {
+  const config = googleConfig();
+  const clientUrl = config
+    ? config.clientUrl
+    : (process.env.CLIENT_URL || "http://localhost:3100").split(",")[0].trim().replace(/\/$/, "");
+  const fail = (reason: string) =>
+    res.redirect(`${clientUrl}/login?error=${reason}`);
+
+  if (!config) return fail("google_not_configured");
+  if (typeof req.query.error === "string") return fail("google_cancelled");
+
+  const code = cleanString(req.query.code, 10, 2048);
+  const state = cleanString(req.query.state, 10, 128);
+  const expectedState = readCookie(req, STATE_COOKIE);
+  res.clearCookie(STATE_COOKIE, { path: "/api/auth" });
+  if (!code || !state || !expectedState || state !== expectedState)
+    return fail("google_failed");
+
+  let idToken: string | undefined;
+  try {
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+        redirect_uri: config.redirectUri,
+        grant_type: "authorization_code",
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!tokenRes.ok) return fail("google_failed");
+    const tokens = (await tokenRes.json()) as { id_token?: string };
+    idToken = tokens.id_token;
+  } catch {
+    return fail("google_failed");
+  }
+  if (!idToken) return fail("google_failed");
+
+  const info = await verifyGoogleIdToken(idToken, config.clientId);
+  if (!info) return fail("google_failed");
+
+  const user = await loginWithGoogleProfile(info);
+  return res.redirect(
+    `${config.clientUrl}/auth/callback#token=${encodeURIComponent(signToken(user))}`,
+  );
 });
 
 // GET /api/auth/me  (Authorization: Bearer <token>)

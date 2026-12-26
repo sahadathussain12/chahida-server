@@ -12,15 +12,16 @@ export interface User {
   email: string;
   phone?: string;
   passwordHash: string;
+  googleId?: string;
   role: Role;
   defaultZone?: string;
   createdAt: string;
 }
 
-export type PublicUser = Omit<User, "passwordHash">;
+export type PublicUser = Omit<User, "passwordHash" | "googleId">;
 
 export function publicUser(user: User): PublicUser {
-  const { passwordHash: _hidden, ...rest } = user;
+  const { passwordHash: _hidden, googleId: _googleId, ...rest } = user;
   return rest;
 }
 

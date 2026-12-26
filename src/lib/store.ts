@@ -191,6 +191,25 @@ export async function findUserById(id: string): Promise<User | null> {
   return memUsers.find((u) => u.id === id) || null;
 }
 
+export async function findUserByGoogleId(googleId: string): Promise<User | null> {
+  const db = await getDb();
+  if (db) return (await db.collection("users").findOne({ googleId })) as User | null;
+  return memUsers.find((u) => u.googleId === googleId) || null;
+}
+
+/** Link a Google identity to an existing email/password account, preserving role. */
+export async function linkGoogleId(userId: string, googleId: string): Promise<User | null> {
+  const db = await getDb();
+  if (db) {
+    await db.collection("users").updateOne({ id: userId }, { $set: { googleId } });
+    return findUserById(userId);
+  }
+  const user = memUsers.find((u) => u.id === userId);
+  if (!user) return null;
+  user.googleId = googleId;
+  return user;
+}
+
 export async function createUser(user: User): Promise<User> {
   const db = await getDb();
   if (db) await db.collection("users").insertOne({ ...user });

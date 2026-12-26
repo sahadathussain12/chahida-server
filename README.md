@@ -55,9 +55,14 @@ npm run dev
 - Seeded automatically for preview. **Change or remove before real launch**
   (override with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` in `.env`).
 - Nobody can self-register as ADMIN; register role is CUSTOMER or SELLER only.
-- Google login code-ready (`POST /api/auth/google`) — চালু করতে server `.env`-এ
-  `GOOGLE_CLIENT_ID` আর client `.env.local`-এ `NEXT_PUBLIC_GOOGLE_CLIENT_ID`
-  বসাতে হবে (Google Cloud OAuth Web client, origin `http://localhost:3100`)।
+- Google login (OAuth redirect): `GET /api/auth/google` →
+  `GET /api/auth/google/callback` (আর GIS-এর জন্য `POST /api/auth/google`)।
+  চালু করতে নিজে বসাতে হবে (chat-এ নয়): server `.env`-এ `GOOGLE_CLIENT_ID`
+  + `GOOGLE_CLIENT_SECRET` (+ দরকার হলে `GOOGLE_REDIRECT_URI`), client
+  `.env.local`-এ `NEXT_PUBLIC_GOOGLE_CLIENT_ID`। Google Cloud OAuth Web
+  client-এ Authorized JavaScript origin `http://localhost:3100` আর Authorized
+  redirect URI `http://localhost:5000/api/auth/google/callback` (deploy হলে
+  আসল domain দিয়ে একই path)। নতুন Google user = `CUSTOMER` role।
 
 ## Demo coupons + delivery zones (demo only)
 - Coupons: `WELCOME10` = 10% off, min order ৳500 · `FREEDEL` = free delivery, min order ৳1,000
