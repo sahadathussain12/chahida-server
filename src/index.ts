@@ -11,6 +11,8 @@ import coupons from "./routes/coupons";
 import zones from "./routes/zones";
 import tts from "./routes/tts";
 import seller from "./routes/seller";
+import analytics from "./routes/analytics";
+import reviews from "./routes/reviews";
 import { securityHeaders, requestLogger, notFound, errorHandler } from "./middleware/security";
 import { globalLimit, authLimit, agentLimit, ttsLimit } from "./middleware/rate-limit";
 
@@ -71,8 +73,13 @@ app.use("/api/coupons", coupons);
 app.use("/api/zones", zones);
 app.use("/api/tts", ttsLimit, tts);
 app.use("/api/seller", seller);
+app.use("/api/analytics", analytics);
+app.use("/api/reviews", reviews);
 
 app.use(notFound);
 app.use(errorHandler);
 
-app.listen(PORT, () => console.log(`Chahida Server running on http://localhost:${PORT}`));
+// Local/Render/Railway: listen. Vercel: api/index.ts imports the app instead.
+if (require.main === module)
+  app.listen(PORT, () => console.log(`Chahida Server running on http://localhost:${PORT}`));
+export default app;

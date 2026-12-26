@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { Order } from "../data/products";
-import { saveOrderServer, listOrdersServer, updateOrderStatusServer } from "../lib/store";
+import { saveOrderServer, listOrdersServer, updateOrderStatusServer, createNotification } from "../lib/store";
 import { dispatchAutomation, getSyncLogs } from "../lib/automation";
 import { requireAdmin } from "./auth";
 import {
@@ -19,6 +19,23 @@ const router = Router();
 const PAYMENT_METHODS = new Set(["BKASH", "NAGAD", "ROCKET", "STRIPE", "CARD", "COD"]);
 const ORDER_STATUSES = new Set(["PENDING", "CONFIRMED", "SHIPPED", "DELIVERED", "CANCELLED"]);
 const PAYMENT_STATUSES = new Set(["UNPAID", "PAID", "FAILED", "REFUNDED"]);
+
+// GET /api/orders/track/:orderNumber — public tracking, status only
+// (no customer name/phone/address leaks to whoever has the number).
+router.get("/track/:orderNumber", async (req, res) => {
+  const orders = await listOrdersServer();
+  const o: any = orders.find((x: any) => x.orderNumber === req.params.orderNumber);
+  if (!o) return res.status(404).json({ error: "Order not found" });
+  res.json({
+    orderNumber: o.orderNumber,
+    orderStatus: o.orderStatus,
+    paymentStatus: o.paymentStatus,
+    paymentMethod: o.paymentMethod,
+    totalAmount: o.totalAmount,
+    itemCount: Array.isArray(o.items) ? o.items.reduce((a: number, i: any) => a + (i.qty || 1), 0) : 0,
+    createdAt: o.createdAt,
+  });
+});
 
 router.get("/", requireAdmin, async (_req, res) => {
   res.json({ orders: await listOrdersServer(), syncLogs: getSyncLogs() });
@@ -83,6 +100,7 @@ router.post("/", async (req, res) => {
     createdAt: new Date().toISOString(),
   };
   await saveOrderServer(order);
+  createNotification("নতুন অর্ডার 🛒", `${order.orderNumber} — ৳${order.totalAmount}`).catch(() => {});
   // Fire-and-forget CRM/automation sync (n8n, Zapier, Airtable).
   dispatchAutomation("order.created", {
     OrderNumber: order.orderNumber,

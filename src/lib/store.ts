@@ -307,3 +307,65 @@ export async function deleteZone(id: string) {
   memZones = memZones.filter((z) => z.id !== id);
   return memZones.length < before;
 }
+
+// ---- Notifications (in-app; MongoDB "notifications" when set) ----
+export interface AppNotification { id:string; title:string; body:string; channel:string; isRead:boolean; createdAt:string }
+let memNotifications: AppNotification[]=[{id:"welcome",title:"চাহিদায় স্বাগতম 🎉",body:"প্রতিদিনের চাহিদা, এক ঠিকানায়।",channel:"IN_APP",isRead:false,createdAt:new Date().toISOString()}];
+export async function listNotifications():Promise<AppNotification[]>{
+  const db=await getDb();
+  if(db){const rows=await db.collection("notifications").find({}).sort({createdAt:-1}).limit(50).toArray(); if(rows.length) return rows.map(({_id,...x}:any)=>x); }
+  return memNotifications;
+}
+export async function createNotification(title:string,body:string){
+  const n:AppNotification={id:`notif-${Date.now()}`,title,body,channel:"IN_APP",isRead:false,createdAt:new Date().toISOString()};
+  const db=await getDb(); if(db) await db.collection("notifications").insertOne({...n}); else memNotifications.unshift(n);
+  return n;
+}
+export async function markNotificationRead(id:string){
+  const db=await getDb();
+  if(db){const x=await db.collection("notifications").updateOne({id},{$set:{isRead:true}}); return x.matchedCount>0;}
+  const n=memNotifications.find(x=>x.id===id); if(n)n.isRead=true; return !!n;
+}
+export async function countUsers(){const db=await getDb(); return db?db.collection("users").countDocuments():memUsers.length;}
+
+// ---- Product reviews (MongoDB "reviews" when set, in-memory preview) ----
+export interface Review {
+  id: string; productId: string; userId: string; userName: string;
+  rating: number; comment: string; createdAt: string; updatedAt: string;
+}
+let memReviews: Review[] = [];
+export async function listReviews(productId: string): Promise<Review[]> {
+  const db = await getDb();
+  if (db) {
+    const rows = await db.collection("reviews").find({ productId }).sort({ createdAt: -1 }).limit(100).toArray();
+    return rows.map(({ _id, ...x }: any) => x) as Review[];
+  }
+  return memReviews.filter((r) => r.productId === productId);
+}
+/** One review per user per product: posting again updates the old review. */
+export async function upsertReview(input: Omit<Review, "id" | "createdAt" | "updatedAt">): Promise<Review> {
+  const now = new Date().toISOString();
+  const db = await getDb();
+  if (db) {
+    const old = await db.collection("reviews").findOne({ productId: input.productId, userId: input.userId });
+    const review: Review = { ...input, id: old?.id ?? `rev-${Date.now()}`, createdAt: old?.createdAt ?? now, updatedAt: now };
+    await db.collection("reviews").updateOne(
+      { productId: input.productId, userId: input.userId }, { $set: review }, { upsert: true });
+    return review;
+  }
+  const old = memReviews.find((r) => r.productId === input.productId && r.userId === input.userId);
+  if (old) { Object.assign(old, input, { updatedAt: now }); return old; }
+  const review: Review = { ...input, id: `rev-${Date.now()}`, createdAt: now, updatedAt: now };
+  memReviews.unshift(review);
+  return review;
+}
+export async function deleteReview(id: string, userId: string, isAdmin: boolean) {
+  const db = await getDb();
+  if (db) {
+    const r = await db.collection("reviews").deleteOne(isAdmin ? { id } : { id, userId });
+    return r.deletedCount > 0;
+  }
+  const before = memReviews.length;
+  memReviews = memReviews.filter((r) => !(r.id === id && (isAdmin || r.userId === userId)));
+  return memReviews.length < before;
+}
