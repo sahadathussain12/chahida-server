@@ -10,7 +10,7 @@ router.post("/stripe/create-session", async (req, res) => {
   const orderNumber = String(req.body?.orderNumber || "").trim();
   if (!orderNumber) return res.status(400).json({ error: "orderNumber required" });
 
-  const secret = process.env.STRIPE_SECRET_KEY;
+  const secret = process.env.STRIPE_SECRET_KEY?.trim();
   if (!secret)
     return res.status(503).json({
       error: "Stripe is not configured yet — add STRIPE_SECRET_KEY to the server .env and restart.",

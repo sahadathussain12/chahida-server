@@ -69,6 +69,16 @@ const health = async (_req: express.Request, res: express.Response) => {
     database: db.database,
     databaseMode: db.mode,
     connectAttempts: db.connectAttempts,
+    // Booleans only — lets Sahadat see which integrations are configured
+    // in production without exposing any secret value.
+    config: {
+      googleLogin: Boolean(process.env.GOOGLE_CLIENT_ID?.trim()),
+      stripe: Boolean(process.env.STRIPE_SECRET_KEY?.trim()),
+      stripeWebhook: Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim()),
+      email: Boolean(process.env.SMTP_HOST?.trim() || process.env.RESEND_API_KEY?.trim()),
+      airtable: Boolean(process.env.AIRTABLE_API_KEY?.trim() && process.env.AIRTABLE_BASE_ID?.trim()),
+      aiAgent: Boolean(process.env.AI_API_KEY?.trim()),
+    },
     ...(db.error ? { error: db.error } : {}),
   });
 };
