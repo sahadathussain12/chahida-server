@@ -57,6 +57,8 @@ try {
   check("S6 second order gets new number, first intact",
     o2.data.order?.orderNumber !== ord.orderNumber &&
     (await req(`/api/orders/track/${ord.orderNumber}`)).data.totalAmount === 6705);
+  const adminOrder = await req("/api/orders", { method: "POST", token: admin.data.token, body: { ...orderBody, idempotencyKey: "admin-order-1" } });
+  check("admin cannot place order (403)", adminOrder.status === 403 && adminOrder.data.code === "ADMIN_CANNOT_ORDER", `status=${adminOrder.status}`);
   check("S2 unknown product rejected", (await req("/api/orders", { method: "POST", body: { ...orderBody, idempotencyKey: "x1", items: [{ id: "nope", qty: 1 }] } })).status === 400);
   check("S2 unknown coupon rejected", (await req("/api/orders", { method: "POST", body: { ...orderBody, idempotencyKey: "x2", couponCode: "NOPE99" } })).status === 400);
   check("S2 unknown zone rejected", (await req("/api/orders", { method: "POST", body: { ...orderBody, idempotencyKey: "x3", zone: "atlantis" } })).status === 400);

@@ -77,6 +77,9 @@ router.get("/", requireAdmin, async (req, res) => {
 // order number are all computed/generated on the server from stored data;
 // any price/total/orderNumber in the request body is ignored.
 router.post("/", optionalAuth, async (req, res) => {
+  // Admin runs the shop — admin accounts cannot place orders.
+  if (req.userRole === "ADMIN")
+    return res.status(403).json({ error: "Admin accounts cannot place orders", code: "ADMIN_CANNOT_ORDER" });
   const body = req.body || {};
   const customerName = cleanString(body.customerName, 2, 100);
   const customerPhone = cleanPhone(body.customerPhone);
