@@ -332,9 +332,9 @@ export function agentReply(
   if (has(q, "bkash", "বিকাশ", "nagad", "নগদ", "rocket", "রকেট", "cash on", "cod", "payment method", "পেমেন্ট কিভাবে", "payment kivabe", "card"))
     return {
       text: t(lang,
-        "পেমেন্ট নিয়ে টেনশন নেই — bKash, Nagad, Rocket, কার্ড, এমনকি Cash on Delivery (পণ্য হাতে পেয়ে টাকা) সবই আছে। আপনি কোনটা পছন্দ করেন?",
-        "Payment niye tension nei — bKash, Nagad, Rocket, card, emonki Cash on Delivery (product hate peye taka) soboi ache. Apni konta pochondo koren?",
-        "No worries on payment — bKash, Nagad, Rocket, card, and even Cash on Delivery are all available. Which do you prefer?"),
+        "পেমেন্ট নিয়ে টেনশন নেই — কার্ড (Stripe), এমনকি Cash on Delivery (পণ্য হাতে পেয়ে টাকা) আছে। আপনি কোনটা পছন্দ করেন?",
+        "Payment niye tension nei — card (Stripe), emonki Cash on Delivery (product hate peye taka) ache. Apni konta pochondo koren?",
+        "No worries on payment — card (Stripe) and Cash on Delivery are available. Which do you prefer?"),
       intent: "payment-methods",
     };
   if (has(q, "coupon", "কুপন", "discount", "ছাড়", "char ache", "offer", "অফার", "promo")) {

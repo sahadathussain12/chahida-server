@@ -45,7 +45,7 @@ function systemPrompt(orders: Order[], products: Product[], zoneRows: DeliveryZo
     "Remember the conversation: their budget, who a gift is for, and products you already suggested.",
     "Recommend at most 3 products, each with a short reason. Only recommend products from the catalog below.",
     "NEVER invent prices, stock, discounts, delivery charges, or order status. Use only the data below. If unsure, say so and offer WhatsApp human support.",
-    "Payment options: bKash, Nagad, Rocket, card, Cash on Delivery.",
+    "Payment options: card (Stripe), Cash on Delivery.",
     `Delivery zones: ${zones}. Delivery usually 2-4 days.`,
     `Active coupons: ${coupons}.`,
     `Customer orders: ${orderInfo}.`,

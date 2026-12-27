@@ -30,7 +30,7 @@ import {
 // and changing order status are ADMIN-only (customer names/phones inside).
 const router = Router();
 
-const PAYMENT_METHODS = new Set(["BKASH", "NAGAD", "ROCKET", "STRIPE", "CARD", "COD"]);
+const PAYMENT_METHODS = new Set(["STRIPE", "CARD", "COD"]);
 const ORDER_STATUSES = new Set(["PENDING", "CONFIRMED", "SHIPPED", "DELIVERED", "CANCELLED"]);
 const PAYMENT_STATUSES = new Set(["UNPAID", "PAID", "FAILED", "REFUNDED"]);
 

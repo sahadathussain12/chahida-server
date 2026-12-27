@@ -7,8 +7,8 @@ import { sendOrderEmail } from "../lib/email";
 // Payment confirmation (S1/S4): an order becomes PAID only after verified
 // server-side gateway confirmation (Stripe webhook below) or by an admin
 // (PATCH /api/orders/:orderNumber/status). There is deliberately NO public
-// "simulate payment" endpoint — bKash/Nagad/Rocket orders stay UNPAID until
-// real merchant IPN verification is implemented with gateway credentials.
+// "simulate payment" endpoint — non-Stripe orders stay UNPAID until an
+// admin verifies payment (e.g. Cash on Delivery collected).
 const router = Router();
 
 async function markPaid(orderNumber: string, method: string, transactionId?: string) {

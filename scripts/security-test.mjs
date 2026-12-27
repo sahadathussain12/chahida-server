@@ -43,7 +43,7 @@ try {
     customerEmail: "a@test.local", deliveryAddress: "Moulvibazar town",
     items: [{ id: "earbuds-pro", title: "Fake", qty: 5, price: 0, warrantyMonths: 99 }],
     totalAmount: 1, shippingFee: 0, discountAmount: 9999,
-    couponCode: "WELCOME10", zone: "sylhet-moulvibazar", paymentMethod: "BKASH",
+    couponCode: "WELCOME10", zone: "sylhet-moulvibazar", paymentMethod: "COD",
     paymentStatus: "PAID", idempotencyKey: "sec-test-order-1",
   };
   const o1 = await req("/api/orders", { method: "POST", token: a.data.token, body: orderBody });
