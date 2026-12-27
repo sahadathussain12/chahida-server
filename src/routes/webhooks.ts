@@ -15,19 +15,23 @@ async function markPaid(orderNumber: string, method: string, transactionId?: str
   const transitioned = await markOrderPaidServer(orderNumber);
   if (!transitioned) return; // already PAID — do not re-notify/re-dispatch
   const order: any = await getOrderServer(orderNumber).catch(() => null);
-  if (order) sendOrderEmail(order, "paid").catch(() => {});
-  createNotification("Payment confirmed ✅", `${orderNumber} is now PAID.`).catch(() => {});
-  if (order?.userId)
-    createNotification("Payment confirmed ✅", `${orderNumber} is now PAID.`, {
-      userId: order.userId,
-    }).catch(() => {});
-  dispatchAutomation("payment.confirmed", {
-    OrderNumber: orderNumber,
-    PaymentMethod: method,
-    TransactionID: transactionId,
-    PaymentStatus: "PAID",
-    OrderStatus: "CONFIRMED",
-  }).catch(() => {});
+  // Awaited (allSettled): serverless freezes after response — see orders.ts.
+  await Promise.allSettled([
+    order ? sendOrderEmail(order, "paid") : Promise.resolve(),
+    createNotification("Payment confirmed ✅", `${orderNumber} is now PAID.`),
+    order?.userId
+      ? createNotification("Payment confirmed ✅", `${orderNumber} is now PAID.`, {
+          userId: order.userId,
+        })
+      : Promise.resolve(),
+    dispatchAutomation("payment.confirmed", {
+      OrderNumber: orderNumber,
+      PaymentMethod: method,
+      TransactionID: transactionId,
+      PaymentStatus: "PAID",
+      OrderStatus: "CONFIRMED",
+    }),
+  ]);
 }
 
 // Stripe webhook — raw body (mounted with express.raw in index.ts).

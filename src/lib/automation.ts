@@ -74,13 +74,18 @@ async function enrichOrderData(data: unknown): Promise<unknown> {
 }
 
 export async function dispatchAutomation(event: string, data: unknown) {
+  // Trim env values: pasted keys/IDs often carry a trailing space/newline,
+  // which makes Airtable reject the request (401/404) silently.
+  const airtableKey = process.env.AIRTABLE_API_KEY?.trim();
+  const airtableBase = process.env.AIRTABLE_BASE_ID?.trim();
+  const airtableTable = (process.env.AIRTABLE_TABLE_NAME?.trim() || "Chahida_Orders");
   const targets: [string, string | undefined][] = [
-    ["n8n", process.env.N8N_WEBHOOK_URL],
-    ["Zapier", process.env.ZAPIER_WEBHOOK_URL],
+    ["n8n", process.env.N8N_WEBHOOK_URL?.trim() || undefined],
+    ["Zapier", process.env.ZAPIER_WEBHOOK_URL?.trim() || undefined],
     [
       "Airtable",
-      process.env.AIRTABLE_API_KEY && process.env.AIRTABLE_BASE_ID
-        ? `https://api.airtable.com/v0/${process.env.AIRTABLE_BASE_ID}/Chahida_Orders`
+      airtableKey && airtableBase
+        ? `https://api.airtable.com/v0/${encodeURIComponent(airtableBase)}/${encodeURIComponent(airtableTable)}`
         : undefined,
     ],
   ];
@@ -99,12 +104,13 @@ export async function dispatchAutomation(event: string, data: unknown) {
     }
     try {
       const res = await fetch(url, {
+        signal: AbortSignal.timeout(8000),
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "x-webhook-secret": sign(payload),
           ...(name === "Airtable"
-            ? { Authorization: `Bearer ${process.env.AIRTABLE_API_KEY}` }
+            ? { Authorization: `Bearer ${airtableKey}` }
             : {}),
         },
         body:
@@ -114,6 +120,11 @@ export async function dispatchAutomation(event: string, data: unknown) {
               })
             : payload,
       });
+      if (!res.ok) {
+        // Surface Airtable's reason in Vercel logs (no secrets in body).
+        const detail = await res.text().catch(() => "");
+        console.error(`[automation] ${name} ${event} failed ${res.status}: ${detail.slice(0, 300)}`);
+      }
       logs.unshift({
         id: Math.random().toString(36).slice(2),
         target: name,

@@ -174,10 +174,13 @@ router.post("/", optionalAuth, async (req, res) => {
   }
   if (!duplicate) cacheClear(); // stock changed — product list must not go stale
   if (!duplicate) {
-    // Congratulations email to the customer (SKIPPED+logged if no email/env).
-    sendOrderEmail(saved, "created").catch(() => {});
-    createNotification("New order 🛒", `${saved.orderNumber} — ৳${saved.totalAmount}`).catch(() => {});
-    dispatchAutomation("order.created", {
+    // Await side-effects before responding: on Vercel serverless the
+    // function freezes after the response, so fire-and-forget fetches
+    // (Airtable/n8n/email) may never run. allSettled = never fail order.
+    await Promise.allSettled([
+      sendOrderEmail(saved, "created"),
+      createNotification("New order 🛒", `${saved.orderNumber} — ৳${saved.totalAmount}`),
+      dispatchAutomation("order.created", {
       OrderNumber: saved.orderNumber,
       CustomerName: saved.customerName,
       CustomerPhone: saved.customerPhone,
@@ -185,8 +188,9 @@ router.post("/", optionalAuth, async (req, res) => {
       TotalAmount: saved.totalAmount,
       PaymentMethod: saved.paymentMethod,
       PaymentStatus: saved.paymentStatus,
-      OrderStatus: saved.orderStatus,
-    }).catch(() => {});
+        OrderStatus: saved.orderStatus,
+      }),
+    ]);
   }
   res.status(duplicate ? 200 : 201).json({ ok: true, duplicate, order: saved, orderNumber: saved.orderNumber });
 });
